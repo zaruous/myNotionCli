@@ -21,8 +21,8 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
   - `mynotions whoami --json`의 `data.valid`로 확인합니다.
   - 토큰이 없거나 무효(종료 코드 4)면 사용자에게 `/plugin configure mynotions@mynotions-tools`(플러그인)나 `mynotions login`을 부탁합니다.
 - MCP 도구(`mynotions` 서버)도 함께 있습니다. 아래 "MCP 도구로 고치기"를 봅니다.
-  - 검색, 읽기, 부분 수정, 중간에 넣기, 지운 것 되살리기, 체크, 댓글 수정·삭제는 MCP 도구로 할 수 있습니다.
-  - 데이터베이스 값, 사용자 편집 기다리기(`changes watch`), 여러 단계 되돌리기(`session undo`), 파일 업로드는 CLI로 합니다.
+  - 검색(상위 페이지·종류·수정일 조건), 읽기, 부분 수정, 중간에 넣기, 지운 것 되살리기, 휴지통·페이지 기록 보기, 체크, 데이터베이스 행 추가·값 바꾸기, 댓글 수정·삭제는 MCP 도구로 할 수 있습니다.
+  - 사용자 편집 기다리기(`changes watch`), 여러 단계 되돌리기(`session undo`), 파일 업로드는 CLI로 합니다.
   - 토큰을 명령줄·출력·파일에 직접 옮겨 적지 마세요.
 - **항상 `--json`을 붙입니다.**
   - 결과는 한 줄로 나옵니다: `{"ok":true,"data":…}` 또는 `{"ok":false,"error":{code,message,exit,hint?,latest?}}`.
@@ -84,7 +84,7 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 | 하고 싶은 일 | MCP 도구 |
 |---|---|
 | 블록 ID와 글 보기 | `list_blocks(page_id)` (표 행은 `cells`에 칸별 글) |
-| 고치기 직전 최신 글 확인 | `get_blocks(block_ids)` |
+| 고치기 직전 최신 글 확인 | `get_blocks(block_ids)` (서식까지 보려면 `format: "markdown"` → 블록마다 `markdown`) |
 | 블록 글의 일부 바꾸기 | `replace_in_block(block_id, before_text, replace_text)` |
 | 중간에 Markdown 넣기 | `insert_markdown(page_id, markdown, after_id 또는 before_id)` |
 | 맨 끝에 Markdown 붙이기 | `append_markdown(page_id, markdown)` |
@@ -92,6 +92,11 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 | 지운 블록·페이지 되살리기 | `restore_block(block_id)` |
 | 사용자가 바꾼 곳 확인 | `list_changes(since)` (처음엔 인자 없이 불러 `seq`를 기억) |
 | 댓글 고치기·지우기 | `edit_comment`, `delete_comment` (지우기는 되돌릴 수 없음) |
+| 해결 안 된 댓글만 보기 | `list_comments(page_id, unresolved_only: true)` |
+| 데이터베이스 행 추가 | `add_database_row(database_id, title, values)` (`values`는 `{"속성 이름": 값}`, 선택지는 이름으로, 다중 선택은 배열) |
+| 데이터베이스 행 값 바꾸기 | `update_database_row(row_id, values, title?)` (준 속성만 바뀜, `null`이면 비움) |
+| 하위 페이지만 보기·찾기 | `list_pages(parent_id, limit)`, `search_pages(query, parent_id, kind, edited_after, edited_before)` |
+| 휴지통·페이지 기록 보기 | `list_trash`, `list_page_history(page_id)` |
 
 - `replace_in_block`
   - `before_text`는 블록 안에서 **정확히 한 번** 나와야 합니다. 앞뒤 글을 넉넉히 넣으세요. 표 행이면 모든 칸을 통틀어 한 번입니다.
