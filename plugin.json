@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mynotions",
+  "version": "0.1.1",
+  "description": "My Notions 문서 검색과 편집을 위한 CLI 및 MCP 도구",
+  "author": {
+    "name": "zaruous"
+  },
+  "extensions": {
+    "com.openai": {
+      "hooks": [],
+      "interface": {
+        "displayName": "My Notions",
+        "shortDescription": "My Notions 문서 검색 및 편집",
+        "category": "Productivity"
+      }
+    }
+  }
+}

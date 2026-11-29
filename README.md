@@ -12,6 +12,40 @@ My Notions를 명령줄에서 다루는 CLI입니다. 사람도 쓰고, LLM 에�
 
 Node.js 18.17 이상만 있으면 되고, 따로 설치할 의존성은 없습니다.
 
+## Codex 플러그인으로 설치
+
+Git, Node.js 18.17 이상, 플러그인을 지원하는 Codex CLI가 필요합니다. 임의의 폴더에서 GitHub 마켓을 등록하고 설치합니다.
+
+```sh
+codex plugin marketplace add zaruous/myNotionCli --ref main
+codex plugin add mynotions@mynotions-tools --json
+```
+
+마지막 명령이 출력한 `installedPath`가 이 사용자의 플러그인 경로입니다. 첫 로그인은 해당 디렉터리로 이동해 아래 명령을 터미널에서 실행합니다. 접속할 My Notions 서버에 네트워크로 접근할 수 있어야 하며, 그 서버의 웹 설정에서 본인의 개인 토큰을 발급받습니다.
+
+```sh
+node bin/mynotions.js login
+node bin/mynotions.js --json whoami
+```
+
+자체 서버를 쓰면 두 명령과 이후 Codex 실행 환경에 `MYN_SERVER`를 설정합니다. CLI는 서버별 로그인을 사용합니다. 번들 MCP의 접속 대상은 `https://kyj.taild9f5f3.ts.net/mcp`이며 MCP 연결 시 해당 서버의 토큰이 별도로 필요합니다. 새 Codex 대화에서 “My Notions에서 페이지 목록을 조회해 줘”라고 요청합니다.
+
+개발 중인 체크아웃은 첫 명령 대신 저장소 루트에서 `codex plugin marketplace add .`로 등록할 수 있습니다.
+
+## Codex 플러그인 삭제
+
+터미널에서 다음 명령으로 플러그인과 설치 캐시를 삭제합니다.
+
+```sh
+codex plugin remove mynotions@mynotions-tools
+```
+
+GitHub 마켓 등록도 해제하려면 다음 명령을 추가로 실행합니다.
+
+```sh
+codex plugin marketplace remove mynotions-tools
+```
+
 ## Claude Code 플러그인으로 설치 (권장)
 
 이 저장소가 그대로 플러그인이자 마켓플레이스(`mynotions-tools`)입니다. Claude Code에서 다음을 실행합니다.

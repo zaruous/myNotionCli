@@ -1,0 +1,20 @@
+{
+  "name": "mynotions-tools",
+  "interface": {
+    "displayName": "My Notions Tools"
+  },
+  "plugins": [
+    {
+      "name": "mynotions",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

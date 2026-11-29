@@ -5,7 +5,13 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 
 # mynotions CLI 사용 지침 (에이전트용)
 
-## 준비
+## Codex에서 실행
+
+- 이 SKILL.md가 들어 있는 폴더를 기준으로 `../../bin/mynotions.js`의 절대 경로를 구한다. 현재 작업 폴더를 유지하고 `node "<절대 경로>" --json whoami`로 CLI 인증을 먼저 확인한다. 아래의 `mynotions` 예제도 같은 방식으로 실행한다.
+- CLI는 해당 서버의 저장된 로그인 또는 `MYN_TOKEN`을 사용한다. 인증이 필요하면 사용자가 터미널에서 같은 CLI로 `login`을 실행한다.
+- 연결된 My Notions MCP 도구가 있으면 사용할 수 있다. MCP 연결 전에도 CLI로 작업할 수 있다.
+
+## Claude Code에서 준비
 
 - 실행: `mynotions …`.
   - 플러그인으로 설치했다면 PATH에 이미 들어 있습니다.
