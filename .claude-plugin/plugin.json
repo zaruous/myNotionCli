@@ -25,8 +25,9 @@
     "api_token": {
       "type": "string",
       "title": "개인 토큰 (mnt_…)",
-      "description": "웹 화면 설정 → 권한 · 외부 접근 탭에서 발급. 운영체제 보안 저장소에 보관되고, 세션 시작 때 CLI 로그인 파일(~/.mynotions/credentials.json)에도 맞춰 둔다",
-      "sensitive": true
+      "description": "웹 화면 설정 → 권한 · 외부 접근 탭에서 발급 (쓰기·업로드는 '페이지 만들기·내용 추가·수정' 권한 필요). 운영체제 보안 저장소에 보관되고, 세션 시작 때 CLI 로그인 파일(~/.mynotions/credentials.json)에도 맞춰 둔다. 인증 없는 로컬 개발 서버라면 아무 값이나 넣어도 된다",
+      "sensitive": true,
+      "required": true
     }
   },
   "network": {
