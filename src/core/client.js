@@ -1,0 +1,101 @@
+// My Notions REST API 호출. 서버 로직을 다시 만들지 않고 서버 API만 부른다 (서버의 /llms.txt가 계약서)
+import { CliError, EXIT, fromHttp, usage } from './errors.js';
+import { SseParser } from './sse.js';
+
+/** 기본 서버 (운영). 개발할 때는 --server http://127.0.0.1:18899 처럼 바꾼다 */
+export const DEFAULT_SERVER = 'https://kyj.taild9f5f3.ts.net';
+
+/** 서버 주소: --server > 환경 변수 MYN_SERVER > 기본값 */
+export function resolveServer(flag, env = process.env) {
+  const s = String(flag || env.MYN_SERVER || DEFAULT_SERVER).trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/[^/\s]+/.test(s)) throw usage(`서버 주소는 http:// 또는 https://로 시작해야 합니다: ${s}`);
+  return s;
+}
+
+/** 토큰: --token > 환경 변수 MYN_TOKEN (없으면 cli.js가 login으로 저장한 토큰을 쓴다) */
+export const resolveToken = (flag, env = process.env) => (flag || env.MYN_TOKEN || '').trim() || null;
+
+export class Client {
+  constructor({ server, token = null, tabId = null, timeoutMs = 30000, fetchImpl = globalThis.fetch }) {
+    this.server = server;
+    this.token = token;
+    this.tabId = tabId;
+    this.timeoutMs = timeoutMs;
+    this.fetchImpl = fetchImpl;
+  }
+
+  headers(extra = {}) {
+    const h = { Accept: 'application/json, text/plain;q=0.9', ...extra };
+    if (this.token) h.Authorization = `Bearer ${this.token}`;
+    // 서버 변경 알림에 실려 와서, changes watch가 이 CLI 세션의 변경을 거를 수 있다
+    if (this.tabId) h['X-Tab-Id'] = this.tabId;
+    return h;
+  }
+
+  networkError(e) {
+    const reason = e?.name === 'TimeoutError' ? `${this.timeoutMs / 1000}초 안에 응답이 없습니다` : (e?.cause?.code || e?.message || String(e));
+    return new CliError('network', `서버에 연결할 수 없습니다 (${this.server}): ${reason}`, {
+      exit: EXIT.NETWORK,
+      hint: '서버 주소(--server, 기본 운영 서버)와 네트워크(VPN·Tailscale)를 확인하세요',
+    });
+  }
+
+  /** 요청 보내기. JSON 응답은 객체로, 그 밖(마크다운 등)은 문자열로, 204는 null */
+  async request(method, path, { json, raw, contentType } = {}) {
+    const extra = {};
+    let body;
+    if (raw !== undefined) {
+      body = raw;
+      extra['Content-Type'] = contentType || 'application/octet-stream';
+    } else if (json !== undefined) {
+      body = JSON.stringify(json);
+      extra['Content-Type'] = 'application/json';
+    }
+    let res;
+    try {
+      res = await this.fetchImpl(this.server + path, {
+        method,
+        headers: this.headers(extra),
+        body,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (e) {
+      throw this.networkError(e);
+    }
+    const text = await res.text();
+    let data = text;
+    const type = res.headers.get('content-type') || '';
+    if (text && type.includes('json')) {
+      try { data = JSON.parse(text); } catch { /* JSON이 아닌 본문 */ }
+    }
+    if (!res.ok) throw fromHttp(res.status, data);
+    return res.status === 204 || text === '' ? null : data;
+  }
+
+  get(path) { return this.request('GET', path); }
+  post(path, json) { return this.request('POST', path, { json: json ?? {} }); }
+  patch(path, json) { return this.request('PATCH', path, { json }); }
+  del(path) { return this.request('DELETE', path); }
+
+  /** SSE 이벤트를 차례로 내보낸다. signal로 멈춘다 */
+  async *events(path, { signal } = {}) {
+    let res;
+    try {
+      res = await this.fetchImpl(this.server + path, { headers: this.headers({ Accept: 'text/event-stream' }), signal });
+    } catch (e) {
+      if (signal?.aborted) return;
+      throw this.networkError(e);
+    }
+    if (!res.ok) throw fromHttp(res.status, await res.text());
+    const parser = new SseParser();
+    const decoder = new TextDecoder();
+    try {
+      for await (const chunk of res.body) {
+        for (const ev of parser.push(decoder.decode(chunk, { stream: true }))) yield ev;
+      }
+    } catch (e) {
+      if (signal?.aborted) return;
+      throw this.networkError(e);
+    }
+  }
+}

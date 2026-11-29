@@ -1,0 +1,182 @@
+# mynotions CLI
+
+My Notions를 명령줄에서 다루는 CLI입니다. 사람도 쓰고, LLM 에이전트도 씁니다.
+[CLI-Anything](https://github.com/HKUDS/CLI-Anything)의 원칙을 따랐습니다.
+
+- 서버 로직을 다시 만들지 않습니다. 진짜 서버의 REST API만 부릅니다. 계약서는 서버의 `/llms.txt`입니다.
+- 모든 명령에 `--json`이 있습니다.
+- 대화형 REPL이 있습니다.
+- 세션 파일에 되돌리기 기록을 남깁니다.
+- 종료 코드가 정해져 있습니다.
+- 에이전트용 `SKILL.md`가 있습니다.
+
+Node.js 18.17 이상만 있으면 되고, 따로 설치할 의존성은 없습니다.
+
+## 설치·실행
+
+```bash
+git clone https://github.com/zaruous/myNotionCli.git
+cd myNotionCli
+npm link                     # 'mynotions' 명령 등록 (또는 node bin/mynotions.js …)
+mynotions login              # 처음 한 번: 토큰 저장 (아래 '로그인')
+mynotions whoami             # 인증 확인
+mynotions                    # 터미널에서 인자 없이 실행하면 대화형 REPL
+```
+
+## 로그인
+
+운영 서버는 개인 토큰(`mnt_…`)으로 인증합니다. 웹 로그인은 GitLab이라 CLI가 직접 로그인할 수 없으므로, 웹에서 토큰을 발급받아 CLI에 한 번 저장합니다.
+
+1. `mynotions login`을 실행합니다. 브라우저가 서버를 엽니다.
+2. 웹의 **설정 → 권한 · 외부 접근** 탭에서 외부 접근을 켭니다.
+3. 쓸 기능 묶음을 고르고 토큰을 발급합니다.
+4. 터미널에 토큰을 붙여 넣습니다. 화면에는 보이지 않습니다.
+5. CLI가 서버에 토큰을 확인한 뒤 저장합니다.
+   - 401이면 저장하지 않습니다.
+   - 403이면 저장은 하지만, 기능 묶음 설정을 확인하라고 알립니다.
+
+토큰은 서버별로 `~/.mynotions/credentials.json`에 저장됩니다. 파일 권한은 600이고, 위치는 `MYN_CREDENTIALS`로 바꿀 수 있습니다.
+
+```bash
+mynotions login                                   # 대화형 (숨김 입력)
+mynotions login --token mnt_...                   # 바로 저장
+echo mnt_... | mynotions login --with-token       # 표준 입력 (스크립트·에이전트)
+mynotions whoami                                  # 서버, 토큰 출처(마스킹), 유효한지
+mynotions logout                                  # 저장한 토큰 지우기
+mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
+```
+
+`logout`은 PC에 저장한 토큰만 지웁니다. 서버에서 토큰을 폐기하려면 웹 화면에서 합니다.
+
+## 서버와 토큰
+
+| 항목 | 정하는 순서 | 기본값 |
+|---|---|---|
+| 서버 | `--server` > `MYN_SERVER` | `https://kyj.taild9f5f3.ts.net` (운영) |
+| 토큰 | `--token` > `MYN_TOKEN` > `login`으로 저장한 토큰(그 서버용) | 없음 |
+| 세션 파일 | `--session` > `MYN_SESSION` | `~/.mynotions/session.json` |
+| 로그인 파일 | `MYN_CREDENTIALS` | `~/.mynotions/credentials.json` |
+
+개발할 때는 `--server http://127.0.0.1:18899`처럼 로컬 서버를 지정합니다. 로컬 SQLite 모드는 토큰 없이 됩니다.
+
+## 명령
+
+| 묶음 | 명령 | 필요한 토큰 권한 |
+|---|---|---|
+| 시작 | `login`, `logout`, `whoami` | - |
+| 시작 | `info` | - |
+| 시작 | `search <검색어>` | `search` |
+| 페이지 | `page list` | `pages_read` |
+| 페이지 | `page show [페이지] [--blocks]` | `pages_read` |
+| 페이지 | `page use <페이지>` | `pages_read` |
+| 페이지 | `page backlinks` | `pages_read` |
+| 페이지 | `page create <제목> [--parent] [--markdown/--file] [--use]` | `pages_write` |
+| 페이지 | `page append` | `pages_write` |
+| 페이지 | `page rename` | `pages_write` |
+| 페이지 | `page move` | `pages_delete` |
+| 페이지 | `page delete` | `pages_delete` |
+| 블록 | `block list` | `pages_read` |
+| 블록 | `block get <ID…>` | `pages_read` |
+| 블록 | `block set-text <블록> <글> [--expect/--force]` | `pages_write` |
+| 블록 | `block check` | `pages_write` |
+| 블록 | `block add` | `pages_write` |
+| 블록 | `block delete` | `pages_delete` |
+| 블록 | `block restore` | `pages_delete` |
+| 데이터베이스 | `db list` | `databases_read` |
+| 데이터베이스 | `db show <DB>` | `databases_read` |
+| 데이터베이스 | `db add-row <DB> --title --set 이름=값` | `pages_write` |
+| 데이터베이스 | `db set <행> --set 이름=값` | `pages_write` |
+| 댓글 | `comment list` | `comments_read` |
+| 댓글 | `comment add` | `comments_write` |
+| 댓글 | `comment reply` | `comments_write` |
+| 댓글 | `comment resolve` | `comments_manage` |
+| 댓글 | `comment edit` | `comments_manage` |
+| 댓글 | `comment delete` | `comments_manage` |
+| 댓글 | `comment delete-thread` | `comments_manage` |
+| 변경 알림 | `changes since [번호] [--page]` | `pages_read` |
+| 변경 알림 | `changes watch [--page --count --wait]` | `pages_read` |
+| 파일 | `upload <파일>` | `pages_write` |
+| 세션 | `session status` | - |
+| 세션 | `session history` | - |
+| 세션 | `session undo [--steps N]` | - |
+| 세션 | `session clear --yes` | - |
+
+세션 명령은 로컬에서만 동작합니다. 단, `session undo`는 되돌리는 작업에 필요한 권한이 있어야 합니다.
+
+자세한 사용법은 `mynotions help`, `mynotions help <묶음>`, `mynotions <명령> --help`로 봅니다.
+
+현재 페이지를 `page use <ID>`로 정해 두면, 페이지 인자를 생략하거나 `.`으로 쓸 수 있습니다.
+
+## 덮어쓰기 방지
+
+`block set-text`와 `page rename`은 서버에 기준 글(`base_title`)을 함께 보냅니다.
+CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부하고, CLI는 종료 코드 5로 끝냅니다.
+이때 `--json`의 `error.latest`에 최신 내용이 담깁니다.
+
+에이전트는 처음 읽은 글을 `--expect`로 넘기면 됩니다. 그러면 읽은 시점과 쓰는 시점 사이의 변경도 잡힙니다.
+그래도 덮어써야 한다면 `--force`를 씁니다.
+
+## 출력과 종료 코드
+
+`--json`일 때 결과는 한 줄 JSON입니다. 오류도 stdout에 같은 꼴로 나옵니다.
+
+- 성공: `{"ok":true,"data":…}`
+- 실패: `{"ok":false,"error":{"code","message","exit","status?","hint?","latest?"}}`
+
+`changes watch --json`은 예외로 JSON Lines를 냅니다. 이벤트마다 한 줄씩 나오고, 마지막 줄이 요약 봉투입니다.
+
+| 코드 | 뜻 |
+|---|---|
+| 0 | 성공 |
+| 1 | 그 밖의 오류 |
+| 2 | 사용법 (인자·옵션) |
+| 3 | 없음 (404) |
+| 4 | 인증·권한 (401·403) |
+| 5 | 충돌 (409, 그사이 바뀜) |
+| 6 | 잠긴 페이지 (423) |
+| 7 | 네트워크·시간 초과 |
+| 8 | 서버 오류 (5xx) |
+| 9 | 잘못된 요청 (400·413) |
+
+## 되돌리기
+
+쓰기 명령은 세션 파일에 기록을 남깁니다. 기록은 최근 50개까지 서버별로 따로 관리되며, `session undo`로 되돌립니다.
+
+| 되돌리는 작업 | 되돌리는 방법 |
+|---|---|
+| 글 바꾸기 | 이전 글로 되돌림 (그사이 또 바뀌었으면 409) |
+| 만들기 | 휴지통으로 옮김 |
+| 지우기 | 휴지통에서 되살림 |
+| 체크 | 이전 상태로 |
+| 이동 | 이전 위치로 |
+| DB 값 | 이전 값으로 |
+| 댓글·답글 | 지움 |
+| 해결 표시 | 이전 상태로 |
+
+## 파일 구성
+
+```
+bin/mynotions.js          실행 파일
+src/cli.js                명령 찾기·인자·도움말·REPL
+src/core/                 client(REST·SSE), errors(종료 코드), session, credentials(로그인), richtext, sse
+src/commands/             auth(login·logout·whoami), pages, blocks, databases, comments, changes(+upload), session
+src/utils/output.js       사람용 출력 / --json 봉투
+skills/cli-anything-mynotions/SKILL.md   에이전트용 사용 지침
+MYNOTIONS.md              명령 ↔ REST API 대응표
+tests/                    core.test.js(단위), e2e.test.js(로컬 서버), TEST.md
+```
+
+## 테스트
+
+```bash
+npm test            # 단위 + E2E
+npm run test:core   # 서버 없이
+```
+
+E2E는 My Notions 서버 바이너리를 임시 DB와 빈 포트로 띄웁니다. 운영 서버는 건드리지 않습니다.
+
+바이너리는 다음 순서로 찾고, 없으면 E2E를 건너뜁니다.
+
+1. `MYN_TEST_EXE`(실행 파일 경로)
+2. `MYN_SERVER_REPO`(서버 저장소 경로)의 `target/{release,debug}/my_notions`
+3. 바로 옆 폴더 `../my_notions`의 `target/{release,debug}/my_notions`

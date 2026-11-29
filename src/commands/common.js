@@ -1,0 +1,48 @@
+// 명령들이 함께 쓰는 도우미
+import fs from 'node:fs';
+import { usage } from '../core/errors.js';
+import { isUuid } from '../core/richtext.js';
+
+export function needId(value, what = 'ID') {
+  if (!isUuid(value)) throw usage(`${what}는 UUID여야 합니다: ${value ?? '(없음)'}`);
+  return value;
+}
+
+/** 페이지 인자: 생략하거나 "."이면 현재 페이지(`page use`) */
+export function pageOf(ctx, value) {
+  const v = value === undefined || value === '.' ? ctx.session.data.currentPage : value;
+  if (!v) throw usage('페이지 ID를 주세요', '`page use <ID>`로 현재 페이지를 정하면 생략하거나 "."로 쓸 수 있습니다');
+  return needId(v, '페이지 ID');
+}
+
+export async function readStdin() {
+  if (process.stdin.isTTY) throw usage('표준 입력이 비어 있습니다', '파이프로 내용을 넘기거나 --markdown을 쓰세요');
+  const chunks = [];
+  for await (const c of process.stdin) chunks.push(c);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** --markdown 글 또는 --file 경로("-"면 표준 입력) */
+export async function readMarkdown(opts) {
+  if (opts.markdown !== undefined) return opts.markdown;
+  if (opts.file !== undefined) return opts.file === '-' ? readStdin() : fs.readFileSync(opts.file, 'utf8');
+  return undefined;
+}
+
+/** 블록(또는 페이지) 하나와 그 하위: GET /api/pages/:id 는 블록 ID도 받는다 (page = 그 블록) */
+export const readNode = (ctx, id) => ctx.client.get(`/api/pages/${id}?blocks=false`);
+
+/** 되돌리기 기록 */
+export function record(ctx, op) {
+  ctx.session.record(ctx.server, op);
+  ctx.dirty = true;
+}
+
+/** "이름=값" 목록 → [[이름, 값]] */
+export function pairs(list) {
+  return (list || []).map((s) => {
+    const i = s.indexOf('=');
+    if (i <= 0) throw usage(`--set은 이름=값 모양이어야 합니다: ${s}`);
+    return [s.slice(0, i).trim(), s.slice(i + 1)];
+  });
+}

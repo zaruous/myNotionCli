@@ -1,0 +1,112 @@
+// 세션 명령: 상태·기록·되돌리기
+import { CliError, EXIT, usage } from '../core/errors.js';
+import { plain } from '../core/richtext.js';
+import { table } from '../utils/output.js';
+
+/** 기록 하나를 되돌린다. 되돌릴 때도 덮어쓰기 방지를 지킨다 (그사이 사용자가 고쳤으면 409) */
+export async function undoOne(ctx, op) {
+  const c = ctx.client;
+  switch (op.op) {
+    case 'set_text':
+      await c.patch(`/api/blocks/${op.id}`, { title: op.before, base_title: op.after });
+      return `글을 되돌렸습니다: ${JSON.stringify(plain(op.before))}`;
+    case 'create':
+      for (const id of [...op.ids].reverse()) await c.del(`/api/blocks/${id}`);
+      return `만든 블록·페이지 ${op.ids.length}개를 휴지통으로 옮겼습니다`;
+    case 'delete':
+      await c.post(`/api/blocks/${op.id}/restore`, { position: 'end' });
+      return '휴지통에서 되살렸습니다 (부모의 맨 끝에)';
+    case 'check':
+      await c.patch(`/api/blocks/${op.id}`, { checked: op.before });
+      return `체크를 되돌렸습니다 (${op.before ? '체크' : '해제'})`;
+    case 'move':
+      await c.post(`/api/pages/${op.id}/move`, { parent_id: op.before });
+      return '원래 자리로 옮겼습니다';
+    case 'props':
+      await c.patch(`/api/blocks/${op.id}`, { properties: op.before });
+      return '값을 되돌렸습니다';
+    case 'comment_add':
+      await c.del(`/api/discussions/${op.id}`);
+      return '단 댓글 토론을 지웠습니다';
+    case 'comment_reply':
+      await c.del(`/api/comments/${op.id}`);
+      return '단 답글을 지웠습니다';
+    case 'resolve':
+      await c.patch(`/api/discussions/${op.id}`, { resolved: op.before });
+      return op.before ? '다시 해결로 표시했습니다' : '다시 열었습니다';
+    default:
+      throw new CliError('not_undoable', `되돌릴 수 없는 기록입니다: ${op.op}`);
+  }
+}
+
+export default [
+  {
+    path: ['session', 'status'],
+    summary: '세션 상태 (서버, 현재 페이지, 탭 ID, 변경 번호, 기록 수)',
+    run: async (ctx) => {
+      const d = ctx.session.data;
+      const data = {
+        server: ctx.server,
+        token: Boolean(ctx.token),
+        session: ctx.session.file,
+        tab_id: d.tabId,
+        current_page: d.currentPage,
+        last_seq: d.lastSeq[ctx.server] ?? null,
+        history: d.history.length,
+      };
+      ctx.out.ok(data, (x) => Object.entries(x).map(([k, v]) => `${k.padEnd(13)} ${v ?? '(없음)'}`).join('\n'));
+    },
+  },
+  {
+    path: ['session', 'history'],
+    options: { limit: { type: 'string' } },
+    usage: 'session history [--limit N]',
+    summary: '되돌릴 수 있는 작업 기록 (최근이 위)',
+    run: async (ctx, { opts }) => {
+      const n = Number(opts.limit || 20);
+      const list = ctx.session.data.history.slice(-n).reverse();
+      ctx.out.ok(list, (l) => table(l, [
+        { title: '시각', get: (o) => o.at.replace('T', ' ').slice(0, 19) },
+        { title: '작업', get: (o) => o.label || o.op },
+        { title: '서버', get: (o) => o.server },
+      ]));
+    },
+  },
+  {
+    path: ['session', 'undo'],
+    options: { steps: { type: 'string' } },
+    usage: 'session undo [--steps N]',
+    summary: '이 서버에서 한 마지막 작업을 되돌린다 (글은 그사이 바뀌었으면 409로 멈춤)',
+    run: async (ctx, { opts }) => {
+      const steps = Math.max(1, Number(opts.steps || 1));
+      const hist = ctx.session.data.history;
+      const done = [];
+      for (let i = 0; i < steps; i += 1) {
+        const idx = hist.map((o) => o.server).lastIndexOf(ctx.server);
+        if (idx < 0) {
+          if (!done.length) throw new CliError('nothing_to_undo', '이 서버에서 되돌릴 작업이 없습니다', { exit: EXIT.NOT_FOUND });
+          break;
+        }
+        const op = hist[idx];
+        const message = await undoOne(ctx, op);
+        hist.splice(idx, 1);
+        ctx.dirty = true;
+        done.push({ op: op.op, label: op.label, message });
+      }
+      ctx.out.ok({ undone: done }, (x) => x.undone.map((d) => `↶ ${d.label || d.op}: ${d.message}`).join('\n'));
+    },
+  },
+  {
+    path: ['session', 'clear'],
+    options: { yes: { type: 'boolean' } },
+    usage: 'session clear --yes',
+    summary: '되돌리기 기록과 현재 페이지를 지운다 (탭 ID는 그대로)',
+    run: async (ctx, { opts }) => {
+      if (!opts.yes) throw usage('기록을 지우려면 --yes를 붙이세요');
+      ctx.session.data.history = [];
+      ctx.session.data.currentPage = null;
+      ctx.dirty = true;
+      ctx.out.ok({ cleared: true }, () => '기록을 지웠습니다');
+    },
+  },
+];
