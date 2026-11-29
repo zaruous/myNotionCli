@@ -1,0 +1,14 @@
+{
+  "name": "mynotions-tools",
+  "owner": { "name": "zaruous" },
+  "description": "My Notions용 Claude Code 플러그인",
+  "plugins": [
+    {
+      "name": "mynotions",
+      "source": "./",
+      "description": "mynotions CLI + MCP 도구 + 사용 지침 스킬",
+      "category": "productivity",
+      "tags": ["notion", "notes", "cli", "mcp"]
+    }
+  ]
+}

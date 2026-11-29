@@ -26,7 +26,11 @@ export class Credentials {
     } catch {
       /* 없거나 깨진 파일 */
     }
-    return new Credentials(file, { servers: raw.servers && typeof raw.servers === 'object' ? raw.servers : {} });
+    return new Credentials(file, {
+      // 플러그인 설정(plugin sync)이 정한 기본 서버. --server·MYN_SERVER가 없을 때 쓴다
+      default_server: typeof raw.default_server === 'string' ? raw.default_server : null,
+      servers: raw.servers && typeof raw.servers === 'object' ? raw.servers : {},
+    });
   }
 
   get(server) {

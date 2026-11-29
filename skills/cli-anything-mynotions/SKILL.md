@@ -7,11 +7,16 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 
 ## 준비
 
-- 실행: `mynotions …`. 등록이 안 됐다면 `node <myNotionCli 폴더>/bin/mynotions.js …`를 씁니다.
-- 서버: 기본값은 운영 서버(`https://kyj.taild9f5f3.ts.net`)입니다. 개발할 때는 `--server http://127.0.0.1:18899`를 붙입니다.
-- 토큰: 운영 서버는 토큰이 필요합니다. 보통은 사용자가 `mynotions login`으로 미리 저장해 둡니다.
+- 실행: `mynotions …`.
+  - 플러그인으로 설치했다면 PATH에 이미 들어 있습니다.
+  - 그렇지 않으면 `node ${CLAUDE_PLUGIN_ROOT}/bin/mynotions.js …`를 씁니다.
+- 서버: 플러그인 설정의 주소를 씁니다. 기본값은 운영 서버(`https://kyj.taild9f5f3.ts.net`)입니다. 다른 서버에 붙을 때는 `--server <주소>`를 붙입니다.
+- 토큰: 플러그인 설정의 토큰이 세션을 시작할 때 CLI에 자동으로 맞춰집니다.
   - `mynotions whoami --json`의 `data.valid`로 확인합니다.
-  - 토큰이 없거나 무효(종료 코드 4)면 사용자에게 `mynotions login`을 부탁합니다.
+  - 토큰이 없거나 무효(종료 코드 4)면 사용자에게 `/plugin configure mynotions@mynotions-tools`(플러그인)나 `mynotions login`을 부탁합니다.
+- MCP 도구(`mynotions` 서버)도 함께 있습니다.
+  - 검색, 페이지 읽기, 짧은 추가 같은 간단한 일은 MCP 도구로 합니다.
+  - 블록 단위 수정(`--expect`), 되돌리기, 데이터베이스 값, 사용자 편집 기다리기(`changes watch`)는 CLI로 합니다.
   - 토큰을 명령줄·출력·파일에 직접 옮겨 적지 마세요.
 - **항상 `--json`을 붙입니다.**
   - 결과는 한 줄로 나옵니다: `{"ok":true,"data":…}` 또는 `{"ok":false,"error":{code,message,exit,hint?,latest?}}`.

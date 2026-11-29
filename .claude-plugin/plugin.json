@@ -1,0 +1,37 @@
+{
+  "name": "mynotions",
+  "version": "0.1.0",
+  "description": "My Notions(자체 호스팅 노션형 문서 서버)를 Claude Code에서: mynotions CLI + MCP 도구 + 사용 지침 스킬. 덮어쓰기 방지·되돌리기·변경 알림 대기",
+  "author": {
+    "name": "zaruous"
+  },
+  "homepage": "https://github.com/zaruous/myNotionCli",
+  "repository": "https://github.com/zaruous/myNotionCli",
+  "keywords": [
+    "notion",
+    "notes",
+    "cli",
+    "mcp",
+    "my-notions"
+  ],
+  "userConfig": {
+    "server": {
+      "type": "string",
+      "title": "My Notions 서버 주소",
+      "description": "예: https://kyj.taild9f5f3.ts.net (개발 서버면 http://127.0.0.1:18899)",
+      "default": "https://kyj.taild9f5f3.ts.net",
+      "required": true
+    },
+    "api_token": {
+      "type": "string",
+      "title": "개인 토큰 (mnt_…)",
+      "description": "웹 화면 설정 → 권한 · 외부 접근 탭에서 발급. 운영체제 보안 저장소에 보관되고, 세션 시작 때 CLI 로그인 파일(~/.mynotions/credentials.json)에도 맞춰 둔다",
+      "sensitive": true
+    }
+  },
+  "network": {
+    "hosts": [
+      "kyj.taild9f5f3.ts.net"
+    ]
+  }
+}

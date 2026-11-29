@@ -186,3 +186,27 @@ test('run: 저장된 토큰을 쓴다 (--token·MYN_TOKEN이 없을 때만)', as
   assert.deepEqual(seen, [`Bearer ${stored}`, 'Bearer mnt_env', undefined]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('플러그인: 설정 → 로그인 파일 동기화 (바뀔 때만 저장), 버전 일치', async () => {
+  const { syncFromPlugin } = await import('../src/commands/plugin.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-'));
+  const file = path.join(dir, 'c.json');
+  const t = `mnt_${'e'.repeat(64)}`;
+  const c = Credentials.load(file);
+  assert.deepEqual(syncFromPlugin(c, { CLAUDE_PLUGIN_OPTION_SERVER: 'http://dev:1/', CLAUDE_PLUGIN_OPTION_API_TOKEN: t }), ['server', 'token']);
+  const again = Credentials.load(file);
+  assert.equal(again.data.default_server, 'http://dev:1');
+  assert.equal(again.get('http://dev:1'), t);
+  assert.deepEqual(syncFromPlugin(again, { CLAUDE_PLUGIN_OPTION_SERVER: 'http://dev:1', CLAUDE_PLUGIN_OPTION_API_TOKEN: t }), []);
+  assert.deepEqual(syncFromPlugin(again, { CLAUDE_PLUGIN_OPTION_SERVER: 'ftp://bad', CLAUDE_PLUGIN_OPTION_API_TOKEN: 'nope' }), []);
+  assert.equal(resolveServer(undefined, {}, again.data.default_server), 'http://dev:1');
+  assert.equal(resolveServer(undefined, { MYN_SERVER: 'http://env:2' }, 'http://dev:1'), 'http://env:2');
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const plug = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'));
+  const { VERSION } = await import('../src/cli.js');
+  assert.equal(plug.version, pkg.version, 'plugin.json과 package.json 버전');
+  assert.equal(VERSION, pkg.version, 'cli.js VERSION');
+});

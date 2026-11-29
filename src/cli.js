@@ -12,10 +12,11 @@ import comments from './commands/comments.js';
 import changes from './commands/changes.js';
 import sessionCmds from './commands/session.js';
 import auth from './commands/auth.js';
+import plugin from './commands/plugin.js';
 import { Credentials, credentialsPath } from './core/credentials.js';
 
 export const VERSION = '0.1.0';
-export const COMMANDS = [...auth, ...pages, ...blocks, ...databases, ...comments, ...changes, ...sessionCmds];
+export const COMMANDS = [...auth, ...plugin, ...pages, ...blocks, ...databases, ...comments, ...changes, ...sessionCmds];
 
 /** 모든 명령에 붙일 수 있는 옵션 */
 export const GLOBAL_OPTIONS = {
@@ -158,8 +159,8 @@ export async function run(argv, { env = process.env, stdout = process.stdout, st
     }
     const args = bindArgs(cmd, parsed.positionals);
 
-    const server = resolveServer(opts.server, env);
     const credentials = Credentials.load(credentialsPath(env));
+    const server = resolveServer(opts.server, env, credentials.data.default_server);
     let token = resolveToken(opts.token, env);
     let tokenSource = opts.token ? '--token' : token ? 'MYN_TOKEN' : null;
     if (!token && cmd.path[0] !== 'login') {
@@ -218,7 +219,7 @@ export function splitLine(line) {
 export async function repl(globalArgv, { env = process.env } = {}) {
   const session = Session.load(sessionPath(parseArgs({ args: globalArgv, options: GLOBAL_OPTIONS, strict: false }).values.session, env));
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-  const server = resolveServer(parseArgs({ args: globalArgv, options: GLOBAL_OPTIONS, strict: false }).values.server, env);
+  const server = resolveServer(parseArgs({ args: globalArgv, options: GLOBAL_OPTIONS, strict: false }).values.server, env, Credentials.load(credentialsPath(env)).data.default_server);
   process.stdout.write(`mynotions ${VERSION} — ${server}\n'help'로 명령 목록, 'exit'로 끝내기\n`);
   const prompt = () => {
     const p = session.data.currentPage;

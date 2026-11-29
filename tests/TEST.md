@@ -19,6 +19,7 @@ npm run test:e2e     # E2E만
 | `Client` | Bearer·`X-Tab-Id` 헤더, 연결 실패 시 종료 코드 7 |
 | `Session` | 저장·불러오기, 기록 50개 상한, 토큰 미저장 |
 | `Credentials` | 서버별 저장·지우기, 토큰 모양, 마스킹 |
+| 플러그인 | `plugin sync`: 설정 → 로그인 파일, 바뀔 때만 저장, 잘못된 값 무시. `default_server` 우선순위. `plugin.json`·`package.json`·`VERSION` 버전 일치 |
 | `run` 토큰 출처 | `--token`·`MYN_TOKEN`이 없을 때만 저장한 토큰, 다른 서버에는 보내지 않음 |
 | `encodeValue`·`decodeValue` | 선택지 이름↔ID, 다중 선택, 체크박스, 계산 속성 거부 |
 | `Output` | `--json` 성공·실패 봉투 |
@@ -54,8 +55,8 @@ npm run test:e2e     # E2E만
 ## 최근 결과 (2026-11-29, Windows 11, Node 26.13)
 
 ```
-ℹ tests 26
-ℹ pass 26
+ℹ tests 27
+ℹ pass 27
 ℹ fail 0
 ```
 
@@ -63,3 +64,18 @@ npm run test:e2e     # E2E만
 
 - 데이터베이스 행 추가·값 바꾸기는 E2E에 없습니다. 테스트 DB에 데이터베이스를 만드는 API가 없어서입니다. 값 변환은 단위 테스트로 확인합니다.
 - 토큰 권한(403)은 서버의 `cargo test`(`token_paths_follow_enabled_categories`)에서 확인합니다.
+
+## 플러그인 설치 확인 (수동, 2026-11-29)
+
+1. `claude plugin validate --strict .`: 통과했습니다. 남은 항목(LICENSE, 아이콘, 개인정보 처리방침 URL)은 Anthropic 공식 디렉터리에 제출할 때만 필요합니다.
+2. 로컬 경로로 마켓플레이스를 등록하고 설치했습니다.
+   ```
+   claude plugin marketplace add <이 폴더>
+   claude plugin install mynotions@mynotions-tools
+   ```
+   스킬 1, hook 1, MCP 1, bin이 인식됐고, 항상 드는 비용은 약 200토큰입니다.
+3. `claude -p`로 새 세션을 실행해 확인했습니다.
+   - `command -v mynotions`가 플러그인의 `bin/mynotions`를 가리켰습니다.
+   - SessionStart hook이 `default_server`를 로그인 파일에 기록했습니다.
+   - `whoami`가 그 서버를 썼습니다.
+4. 확인한 뒤 설치를 제거했습니다.

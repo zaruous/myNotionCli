@@ -1,0 +1,3 @@
+#!/bin/sh
+# Claude Code 플러그인의 bin/은 PATH에 들어간다: 'mynotions'로 바로 실행
+exec node "$(dirname "$0")/mynotions.js" "$@"

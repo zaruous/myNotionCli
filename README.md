@@ -12,7 +12,40 @@ My Notions를 명령줄에서 다루는 CLI입니다. 사람도 쓰고, LLM 에�
 
 Node.js 18.17 이상만 있으면 되고, 따로 설치할 의존성은 없습니다.
 
-## 설치·실행
+## Claude Code 플러그인으로 설치 (권장)
+
+이 저장소가 그대로 플러그인이자 마켓플레이스(`mynotions-tools`)입니다. Claude Code에서 다음을 실행합니다.
+
+```
+/plugin marketplace add zaruous/myNotionCli
+/plugin install mynotions@mynotions-tools
+```
+
+설치하면 **서버 주소**와 **개인 토큰**을 묻습니다.
+
+- 서버 주소의 기본값은 운영 서버입니다.
+- 토큰은 웹의 **설정 → 권한 · 외부 접근** 탭에서 발급합니다.
+- 나중에 바꾸려면 `/plugin configure mynotions@mynotions-tools`를 실행합니다.
+- 토큰은 운영체제 보안 저장소에 보관됩니다.
+
+| 들어오는 것 | 설명 |
+|---|---|
+| `mynotions` 명령 | 플러그인의 `bin/`이 Claude의 셸 PATH에 들어갑니다 (sh와 Windows용 `.cmd`) |
+| 스킬 `cli-anything-mynotions` | Claude가 언제, 어떻게 CLI를 쓸지 정한 지침 (덮어쓰기 방지, 충돌 처리, 되돌리기) |
+| MCP 서버 `mynotions` | 서버의 `/mcp` 도구 16개. 플러그인에 입력한 주소와 토큰으로 연결합니다 |
+| SessionStart hook | 세션을 시작할 때 `mynotions plugin sync`가 플러그인 설정을 CLI 로그인 파일에 맞춥니다. 그래서 `mynotions login`을 따로 하지 않아도 됩니다. 아무것도 출력하지 않습니다 |
+
+**업데이트:** 새 버전이 나오면 `/plugin marketplace update mynotions-tools`를 실행합니다. `/plugin` → Marketplaces에서 자동 업데이트를 켤 수도 있습니다.
+
+**릴리스할 때 (관리자):**
+
+1. `package.json`, `.claude-plugin/plugin.json`, `src/cli.js`의 `VERSION`을 함께 올립니다. 테스트가 세 값이 같은지 확인합니다.
+2. `claude plugin validate --strict .`를 실행합니다.
+3. 푸시합니다.
+
+버전을 올리지 않으면 사용자는 예전 복사본을 계속 씁니다.
+
+## 직접 설치·실행 (Claude 밖에서)
 
 ```bash
 git clone https://github.com/zaruous/myNotionCli.git
@@ -56,6 +89,8 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 | 토큰 | `--token` > `MYN_TOKEN` > `login`으로 저장한 토큰(그 서버용) | 없음 |
 | 세션 파일 | `--session` > `MYN_SESSION` | `~/.mynotions/session.json` |
 | 로그인 파일 | `MYN_CREDENTIALS` | `~/.mynotions/credentials.json` |
+
+`--server`도 `MYN_SERVER`도 없으면 플러그인 설정의 서버 주소를 쓰고, 그것도 없으면 운영 서버를 씁니다. 플러그인 설정의 주소는 로그인 파일의 `default_server`에 저장됩니다.
 
 개발할 때는 `--server http://127.0.0.1:18899`처럼 로컬 서버를 지정합니다. 로컬 SQLite 모드는 토큰 없이 됩니다.
 
@@ -159,8 +194,11 @@ CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부
 bin/mynotions.js          실행 파일
 src/cli.js                명령 찾기·인자·도움말·REPL
 src/core/                 client(REST·SSE), errors(종료 코드), session, credentials(로그인), richtext, sse
-src/commands/             auth(login·logout·whoami), pages, blocks, databases, comments, changes(+upload), session
+src/commands/             auth(login·logout·whoami), plugin(sync), pages, blocks, databases, comments, changes(+upload), session
 src/utils/output.js       사람용 출력 / --json 봉투
+.claude-plugin/           plugin.json(플러그인), marketplace.json(마켓플레이스)
+.mcp.json, hooks/         플러그인의 MCP 연결, SessionStart hook
+bin/mynotions(.cmd)       플러그인 PATH용 실행 파일
 skills/cli-anything-mynotions/SKILL.md   에이전트용 사용 지침
 MYNOTIONS.md              명령 ↔ REST API 대응표
 tests/                    core.test.js(단위), e2e.test.js(로컬 서버), TEST.md

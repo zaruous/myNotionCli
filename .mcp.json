@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "mynotions": {
+      "type": "http",
+      "url": "${user_config.server}/mcp",
+      "headers": { "Authorization": "Bearer ${user_config.api_token}" }
+    }
+  }
+}

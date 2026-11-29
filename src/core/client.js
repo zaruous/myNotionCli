@@ -5,9 +5,9 @@ import { SseParser } from './sse.js';
 /** 기본 서버 (운영). 개발할 때는 --server http://127.0.0.1:18899 처럼 바꾼다 */
 export const DEFAULT_SERVER = 'https://kyj.taild9f5f3.ts.net';
 
-/** 서버 주소: --server > 환경 변수 MYN_SERVER > 기본값 */
-export function resolveServer(flag, env = process.env) {
-  const s = String(flag || env.MYN_SERVER || DEFAULT_SERVER).trim().replace(/\/+$/, '');
+/** 서버 주소: --server > 환경 변수 MYN_SERVER > 플러그인 설정(fallback) > 기본값 */
+export function resolveServer(flag, env = process.env, fallback = null) {
+  const s = String(flag || env.MYN_SERVER || fallback || DEFAULT_SERVER).trim().replace(/\/+$/, '');
   if (!/^https?:\/\/[^/\s]+/.test(s)) throw usage(`서버 주소는 http:// 또는 https://로 시작해야 합니다: ${s}`);
   return s;
 }
