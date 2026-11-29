@@ -21,7 +21,7 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
   - `mynotions whoami --json`의 `data.valid`로 확인합니다.
   - 토큰이 없거나 무효(종료 코드 4)면 사용자에게 `/plugin configure mynotions@mynotions-tools`(플러그인)나 `mynotions login`을 부탁합니다.
 - MCP 도구(`mynotions` 서버)도 함께 있습니다. 아래 "MCP 도구로 고치기"를 봅니다.
-  - 검색(상위 페이지·종류·수정일 조건), 읽기, 부분 수정, 중간에 넣기, 지운 것 되살리기, 휴지통·페이지 기록 보기, 체크, 데이터베이스 행 추가·값 바꾸기, 댓글 수정·삭제는 MCP 도구로 할 수 있습니다.
+  - 검색(상위 페이지·종류·수정일 조건, 페이징), 읽기(제목 구역만 읽기), 부분 수정, 중간에 넣기, 블록 옮기기·종류 바꾸기, 여러 곳 한 번에 고치기, 지운 것 되살리기, 휴지통·페이지 기록 보기, 체크, 데이터베이스 행 추가·값 바꾸기, 댓글 수정·삭제는 MCP 도구로 할 수 있습니다.
   - 사용자 편집 기다리기(`changes watch`), 여러 단계 되돌리기(`session undo`), 파일 업로드는 CLI로 합니다.
   - 토큰을 명령줄·출력·파일에 직접 옮겨 적지 마세요.
 - **항상 `--json`을 붙입니다.**
@@ -85,7 +85,12 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 |---|---|
 | 블록 ID와 글 보기 | `list_blocks(page_id)` (표 행은 `cells`에 칸별 글) |
 | 고치기 직전 최신 글 확인 | `get_blocks(block_ids)` (서식까지 보려면 `format: "markdown"` → 블록마다 `markdown`) |
-| 블록 글의 일부 바꾸기 | `replace_in_block(block_id, before_text, replace_text)` |
+| 블록 글의 일부 바꾸기 | `replace_in_block(block_id, before_text, replace_text)` (새 부분에 서식: `replace_markdown: true`) |
+| 블록 글 전체 바꾸기 | `update_block_text(block_id, text, expect?, markdown?)` (`expect`=읽었던 평문, 다르면 덮어쓰지 않음) |
+| 블록 순서 바꾸기 | `move_block(block_id, after_id 또는 before_id 또는 parent_id)` (블록 ID·댓글 유지) |
+| 블록 종류 바꾸기 | `set_block_type(block_id, type)` (제목·목록·할 일·인용·콜아웃·코드 등) |
+| 여러 곳을 한 번에 | `batch_edit(edits: [{op, ...}])` (최대 50개, 하나라도 틀리면 아무것도 안 바뀜) |
+| 긴 문서의 일부만 읽기 | `read_page(page_id, heading)` 또는 `read_page(page_id, from_block, to_block)` |
 | 중간에 Markdown 넣기 | `insert_markdown(page_id, markdown, after_id 또는 before_id)` |
 | 맨 끝에 Markdown 붙이기 | `append_markdown(page_id, markdown)` |
 | 할 일 체크·해제 | `check_block(block_id, checked)` |
@@ -95,7 +100,8 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 | 해결 안 된 댓글만 보기 | `list_comments(page_id, unresolved_only: true)` |
 | 데이터베이스 행 추가 | `add_database_row(database_id, title, values)` (`values`는 `{"속성 이름": 값}`, 선택지는 이름으로, 다중 선택은 배열) |
 | 데이터베이스 행 값 바꾸기 | `update_database_row(row_id, values, title?)` (준 속성만 바뀜, `null`이면 비움) |
-| 하위 페이지만 보기·찾기 | `list_pages(parent_id, limit)`, `search_pages(query, parent_id, kind, edited_after, edited_before)` |
+| 하위 페이지만 보기·찾기 | `list_pages(parent_id, limit, offset)`, `search_pages(query, parent_id, kind, edited_after, edited_before, offset)` |
+| 긴 목록 이어 받기 | `offset`(처음 0)·`limit`을 주고 응답의 `next_offset`으로 다음 쪽 (`has_more`가 false면 끝) |
 | 휴지통·페이지 기록 보기 | `list_trash`, `list_page_history(page_id)` |
 
 - `replace_in_block`
@@ -103,8 +109,11 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
   - 바꾸지 않은 부분의 서식(굵게·링크·코드)은 그대로 남습니다.
   - 없거나 여러 번 나오면, 또는 읽은 뒤 사용자가 같은 블록을 고쳤으면 지금 글을 담아 오류를 돌려줍니다. 그 글을 보고 `before_text`를 다시 정해 시도합니다.
   - 페이지 ID를 주면 페이지 제목의 일부를 바꿉니다.
-- `update_block_text`는 블록 글 전체를 평문으로 바꿔서 서식이 사라지고 덮어쓰기 방지도 없습니다. 서식 없는 짧은 블록을 통째로 바꿀 때만 씁니다.
-- 한 블록 안에서 여러 곳을 고치면 `replace_in_block`을 여러 번 부릅니다. 블록 여러 개를 고칠 때도 블록마다 부릅니다.
+- `update_block_text`는 블록 글 전체를 바꿔서 기존 서식이 사라집니다. 통째로 바꿔야 할 때만 쓰고, 읽었던 평문을 `expect`로 넘겨 덮어쓰기를 막습니다. 서식이 필요하면 `markdown: true`로 인라인 Markdown을 줍니다.
+- 순서를 바꿀 때는 지우고 다시 넣지 말고 `move_block`, 종류(제목·목록·할 일 등)를 바꿀 때는 `set_block_type`을 씁니다. 블록 ID·댓글·백링크가 그대로 남습니다.
+- 여러 곳을 고칠 때는 `batch_edit` 한 번으로 보냅니다. 검증에 실패하면 아무것도 바뀌지 않으니 항목별 `error`를 보고 고쳐 다시 보냅니다. 적용 중 실패하면 `rolled_back`·`not_rolled_back`을 사용자에게 알립니다.
+- 긴 문서는 `read_page`의 `heading`으로 고칠 구역만 읽습니다. 응답의 `blocks`에 블록 ID가 있습니다.
+- 한두 곳은 `replace_in_block`을 부르고, 여러 곳(한 블록 안이든 여러 블록이든)은 `batch_edit`의 `replace` 항목으로 한 번에 보냅니다.
 
 ## 충돌 처리 (종료 코드 5)
 
