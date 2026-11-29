@@ -15,7 +15,7 @@ import auth from './commands/auth.js';
 import plugin from './commands/plugin.js';
 import { Credentials, credentialsPath } from './core/credentials.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 export const COMMANDS = [...auth, ...plugin, ...pages, ...blocks, ...databases, ...comments, ...changes, ...sessionCmds];
 
 /** 모든 명령에 붙일 수 있는 옵션 */

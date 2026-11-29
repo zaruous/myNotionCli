@@ -52,7 +52,9 @@ export default [
     summary: '답글 (해결된 토론이면 다시 열린다)',
     run: async (ctx, { args }) => {
       const id = needId(args.discussion, '토론 ID');
-      const c = await ctx.client.post(`/api/discussions/${id}/comments`, { text: args.text });
+      // 서버는 토론 전체를 돌려준다: 새 답글은 그 마지막 댓글
+      const d = await ctx.client.post(`/api/discussions/${id}/comments`, { text: args.text });
+      const c = Array.isArray(d?.comments) ? d.comments.at(-1) : d;
       record(ctx, { op: 'comment_reply', id: c.id, label: `답글: ${args.text.slice(0, 30)}` });
       ctx.out.ok({ id: c.id, discussion_id: id, text: plain(c.text) }, (x) => `답글을 달았습니다 (댓글 ${x.id})`);
     },
@@ -78,8 +80,10 @@ export default [
     summary: '댓글 고치기 (되돌릴 수 없다)',
     run: async (ctx, { args }) => {
       const id = needId(args.comment, '댓글 ID');
-      const c = await ctx.client.patch(`/api/comments/${id}`, { text: args.text });
-      ctx.out.ok({ id, text: plain(c?.text) }, () => '고쳤습니다');
+      // 서버는 토론 전체를 돌려준다
+      const d = await ctx.client.patch(`/api/comments/${id}`, { text: args.text });
+      const c = Array.isArray(d?.comments) ? d.comments.find((x) => x.id === id) : d;
+      ctx.out.ok({ id, discussion_id: d?.id ?? null, text: plain(c?.text) }, () => '고쳤습니다');
     },
   },
   {

@@ -111,11 +111,19 @@ test('block check / add / delete + undo(되살리기)', { skip }, () => {
 
 test('댓글: 달기·답글·해결·목록', { skip }, () => {
   const d = ok(cli('comment', 'add', '.', '검토 부탁'));
-  ok(cli('comment', 'reply', d.id, '확인했습니다'));
+  const r = ok(cli('comment', 'reply', d.id, '확인했습니다'));
+  assert.notEqual(r.id, d.id, '답글 ID는 토론 ID가 아니라 새 댓글 ID');
+  const e = ok(cli('comment', 'edit', r.id, '확인했습니다 (고침)'));
+  assert.equal(e.text, '확인했습니다 (고침)');
   ok(cli('comment', 'resolve', d.id));
-  const list = ok(cli('comment', 'list'));
+  let list = ok(cli('comment', 'list'));
   assert.equal(list[0].resolved, true);
   assert.equal(list[0].comments.length, 2);
+  ok(cli('session', 'undo')); // 해결 표시 되돌리기
+  ok(cli('session', 'undo')); // 답글 지우기
+  list = ok(cli('comment', 'list'));
+  assert.equal(list[0].resolved, false);
+  assert.deepEqual(list[0].comments.map((c) => c.text), ['검토 부탁']);
 });
 
 test('search', { skip }, () => {
