@@ -68,7 +68,7 @@ codex plugin marketplace remove mynotions-tools
 |---|---|
 | `mynotions` 명령 | 플러그인의 `bin/`이 Claude의 셸 PATH에 들어갑니다 (sh와 Windows용 `.cmd`) |
 | 스킬 `cli-anything-mynotions` | Claude가 언제, 어떻게 CLI를 쓸지 정한 지침 (덮어쓰기 방지, 충돌 처리, 되돌리기) |
-| MCP 서버 `mynotions` | 서버의 `/mcp` 도구 16개. 플러그인에 입력한 주소와 토큰으로 연결합니다 |
+| MCP 서버 `mynotions` | 서버의 `/mcp` 도구 24개(부분 바꾸기 `replace_in_block`, 중간 삽입 `insert_markdown`, 되살리기 `restore_block` 포함). 플러그인에 입력한 주소와 토큰으로 연결합니다 |
 | SessionStart hook | 세션을 시작할 때 `mynotions plugin sync`가 플러그인 설정을 CLI 로그인 파일에 맞춥니다. 그래서 `mynotions login`을 따로 하지 않아도 됩니다. 아무것도 출력하지 않습니다 |
 
 **업데이트:** 새 버전이 나오면 `/plugin marketplace update mynotions-tools`를 실행합니다. `/plugin` → Marketplaces에서 자동 업데이트를 켤 수도 있습니다.
