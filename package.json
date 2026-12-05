@@ -1,6 +1,6 @@
 {
   "name": "cli-anything-mynotions",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "My Notions CLI for humans and LLM agents (REST API client, --json output, session undo)",
   "private": true,
   "type": "module",

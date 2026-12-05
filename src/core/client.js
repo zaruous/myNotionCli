@@ -12,8 +12,27 @@ export function resolveServer(flag, env = process.env, fallback = null) {
   return s;
 }
 
-/** 토큰: --token > 환경 변수 MYN_TOKEN (없으면 cli.js가 login으로 저장한 토큰을 쓴다) */
-export const resolveToken = (flag, env = process.env) => (flag || env.MYN_TOKEN || '').trim() || null;
+/** 보조 토큰 환경 변수 (#6): 로컬 에이전트 스킬의 표준 이름. 서버별로 저장한 로그인이 없을 때만 쓴다 */
+export const FALLBACK_TOKEN_ENV = 'MY_NOTIONS_TOKEN';
+
+/**
+ * 토큰과 출처. 순서: --token > MYN_TOKEN > (cli.js: 이 서버용으로 login한 토큰) > MY_NOTIONS_TOKEN
+ * 여기서는 앞의 둘만 본다. MY_NOTIONS_TOKEN은 fallbackToken()으로 저장한 로그인 뒤에 본다
+ */
+export function resolveTokenSource(flag, env = process.env) {
+  const f = String(flag || '').trim();
+  if (f) return { token: f, source: '--token' };
+  const v = String(env.MYN_TOKEN || '').trim();
+  return v ? { token: v, source: 'MYN_TOKEN' } : { token: null, source: null };
+}
+
+/** 마지막 보조: MY_NOTIONS_TOKEN */
+export function fallbackToken(env = process.env) {
+  const v = String(env[FALLBACK_TOKEN_ENV] || '').trim();
+  return v ? { token: v, source: FALLBACK_TOKEN_ENV } : { token: null, source: null };
+}
+
+export const resolveToken = (flag, env = process.env) => resolveTokenSource(flag, env).token;
 
 export class Client {
   constructor({ server, token = null, tabId = null, timeoutMs = 30000, fetchImpl = globalThis.fetch }) {
@@ -70,6 +89,21 @@ export class Client {
     }
     if (!res.ok) throw fromHttp(res.status, data);
     return res.status === 204 || text === '' ? null : data;
+  }
+
+  /** 서버 MCP 도구 하나 부르기 (REST에 없는 구역 읽기 등, MCP와 결과를 맞출 때). 도구 오류는 CliError로 */
+  async mcp(name, args = {}) {
+    const r = await this.request('POST', '/mcp', { json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } });
+    if (r?.error) throw new CliError('mcp_error', `MCP ${name}: ${r.error.message || JSON.stringify(r.error)}`, { exit: EXIT.ERROR });
+    const text = (r?.result?.content || []).map((c) => c?.text ?? '').join('');
+    if (r?.result?.isError) {
+      const denied = /접근을 허용하지 않았습니다/.test(text);
+      throw new CliError(denied ? 'forbidden' : 'bad_request', text || `MCP ${name} 실패`, {
+        exit: denied ? EXIT.AUTH : EXIT.BAD_REQUEST,
+        hint: denied ? '설정 → 권한 · 외부 접근 탭에서 이 기능 묶음을 허용하세요' : undefined,
+      });
+    }
+    return text;
   }
 
   get(path) { return this.request('GET', path); }

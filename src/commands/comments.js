@@ -22,12 +22,13 @@ export default [
   {
     path: ['comment', 'list'],
     args: [{ name: 'page', optional: true }],
-    usage: 'comment list [<페이지|.>]',
-    summary: '페이지의 댓글 토론과 댓글',
-    run: async (ctx, { args }) => {
+    options: { unresolved: { type: 'boolean' } },
+    usage: 'comment list [<페이지|.>] [--unresolved]',
+    summary: '페이지의 댓글 토론과 댓글 (--unresolved면 해결되지 않은 토론만)',
+    run: async (ctx, { args, opts }) => {
       const id = pageOf(ctx, args.page);
       const list = await ctx.client.get(`/api/pages/${id}/discussions`);
-      ctx.out.ok(list.map(summarize), threadLines);
+      ctx.out.ok(list.filter((d) => !opts.unresolved || !d.resolved).map(summarize), threadLines);
     },
   },
   {

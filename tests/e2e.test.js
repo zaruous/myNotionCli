@@ -13,9 +13,11 @@ import { maskToken } from '../src/core/credentials.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = process.env.MYN_SERVER_REPO || path.resolve(here, '..', '..', 'my_notions');
 const bin = path.join(here, '..', 'bin', 'mynotions.js');
+// release·debug 중 더 최근에 빌드한 것 (오래된 release가 남아 새 기능을 시험하지 못하는 일을 막는다)
 const exe = process.env.MYN_TEST_EXE || ['release', 'debug']
   .map((p) => path.join(repo, 'target', p, `my_notions${process.platform === 'win32' ? '.exe' : ''}`))
-  .find((p) => fs.existsSync(p));
+  .filter((p) => fs.existsSync(p))
+  .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 
 let server;
 let base;
@@ -57,7 +59,7 @@ after(() => {
 function cli(...args) {
   const r = spawnSync(process.execPath, [bin, ...args, '--server', base, '--json'], {
     encoding: 'utf8',
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MYN_SERVER: '' },
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_SERVER: '' },
   });
   const first = r.stdout.trim().split('\n').at(-1);
   let body = null;
@@ -278,4 +280,75 @@ test('login / whoami / logout (로컬 모드는 토큰을 검사하지 않아 �
   assert.equal(w.token_source, path.join(tmp, 'credentials.json'));
   assert.equal(ok(cli('logout')).removed, true);
   assert.equal(ok(cli('whoami')).token, null);
+});
+
+test('에이전트 사용성: 구역 읽기·조건 검색·앞에 넣기·서식 보존 바꾸기·종류 바꾸기·블록 나눠 읽기·미해결 댓글·doctor', { skip }, () => {
+  const p = ok(cli('page', 'create', '사용성 시험', '--markdown', '# 개요\n\n개요 문단 **굵은 글** 끝\n\n## 세부\n\n세부 문단\n\n# 부록\n\n부록 문단'));
+  const child = ok(cli('page', 'create', '사용성 하위', '--parent', p.id));
+
+  // page show --heading: 서버 MCP read_page와 같은 구역 (다음 같은 수준 제목 앞까지)
+  const part = ok(cli('page', 'show', p.id, '--heading', '개요'));
+  // markdown은 JSON 글이 아니라 Markdown 자체 (read_page의 구역 응답을 풀어서)
+  assert.ok(part.markdown.startsWith('# 개요\n'), part.markdown);
+  assert.equal(part.markdown, '# 개요\n\n개요 문단 **굵은 글** 끝\n\n## 세부\n\n세부 문단');
+  assert.doesNotMatch(part.markdown, /부록 문단/);
+  assert.equal(part.range.heading, '개요');
+  assert.equal(part.blocks.length, 4);
+  // --from·--to: 블록 범위
+  const ids = ok(cli('block', 'list', p.id)).blocks;
+  const sub = ok(cli('page', 'show', p.id, '--from', ids[2].id, '--to', ids[3].id));
+  assert.equal(sub.markdown, '## 세부\n\n세부 문단');
+  const missing = cli('page', 'show', p.id, '--heading', '없는 제목');
+  assert.notEqual(missing.code, 0);
+  assert.match(missing.body.error.message, /제목 목록/);
+
+  // search: 조건·페이징 (서버가 거른 뒤 나눈다)
+  const s = ok(cli('search', '--parent', p.id, '--limit', '1'));
+  assert.equal(s.total, 2, '이 페이지와 그 아래');
+  assert.equal(s.hits.length, 1);
+  assert.equal(s.has_more, true);
+  const s2 = ok(cli('search', '--parent', p.id, '--limit', '1', '--offset', String(s.next_offset)));
+  assert.notEqual(s2.hits[0].page_id, s.hits[0].page_id);
+  assert.equal(s2.has_more, false);
+  assert.ok(ok(cli('search', '사용성')).some((h) => h.page_id === child.id), '조건 없으면 예전 배열');
+
+  // page append --before
+  let list = ok(cli('block', 'list', p.id)).blocks;
+  const appendix = list.find((b) => b.text === '부록');
+  ok(cli('page', 'append', p.id, '--markdown', '부록 앞 문단', '--before', appendix.id));
+  list = ok(cli('block', 'list', p.id)).blocks;
+  assert.equal(list[list.findIndex((b) => b.id === appendix.id) - 1].text, '부록 앞 문단');
+
+  // block replace: 굵게 서식을 지키고 한 곳만, undo
+  const para = list.find((b) => b.text.startsWith('개요 문단'));
+  const r = ok(cli('block', 'replace', para.id, '굵은', '진한'));
+  assert.equal(r.text, '개요 문단 진한 글 끝');
+  assert.match(ok(cli('page', 'show', p.id)).markdown, /\*\*진한 글\*\*/, '서식 보존');
+  assert.equal(cli('block', 'replace', para.id, ' ', '_').code, 2, '여러 곳이면 거부');
+  ok(cli('session', 'undo'));
+  assert.equal(ok(cli('block', 'get', para.id))[0].text, '개요 문단 굵은 글 끝');
+
+  // block set-type + undo
+  const t = ok(cli('block', 'set-type', para.id, 'quote'));
+  assert.deepEqual([t.previous, t.type], ['text', 'quote']);
+  assert.equal(ok(cli('block', 'get', para.id))[0].type, 'quote');
+  ok(cli('session', 'undo'));
+  assert.equal(ok(cli('block', 'get', para.id))[0].type, 'text');
+
+  // block list --offset·--limit
+  const all = ok(cli('block', 'list', p.id)).blocks;
+  const pg = ok(cli('block', 'list', p.id, '--offset', '2', '--limit', '2'));
+  assert.deepEqual(pg.blocks.map((b) => b.id), all.slice(2, 4).map((b) => b.id));
+  assert.deepEqual([pg.total, pg.has_more, pg.next_offset], [all.length, true, 4]);
+
+  // comment list --unresolved
+  const open = ok(cli('comment', 'add', p.id, '열린 토론'));
+  const done = ok(cli('comment', 'add', p.id, '닫을 토론'));
+  ok(cli('comment', 'resolve', done.id));
+  assert.deepEqual(ok(cli('comment', 'list', p.id, '--unresolved')).map((d) => d.id), [open.id]);
+  assert.equal(ok(cli('comment', 'list', p.id)).length, 2);
+
+  // doctor: 로컬 모드는 인증이 필요 없다
+  const doc = ok(cli('doctor'));
+  assert.deepEqual([doc.ok, doc.network.ok, doc.auth.status], [true, true, 'not_required']);
 });

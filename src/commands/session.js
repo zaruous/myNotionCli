@@ -2,6 +2,7 @@
 import { CliError, EXIT, usage } from '../core/errors.js';
 import { plain } from '../core/richtext.js';
 import { table } from '../utils/output.js';
+import { intOpt } from './common.js';
 
 /** 기록 하나를 되돌린다. 되돌릴 때도 덮어쓰기 방지를 지킨다 (그사이 사용자가 고쳤으면 409) */
 export async function undoOne(ctx, op) {
@@ -16,6 +17,15 @@ export async function undoOne(ctx, op) {
     case 'delete':
       await c.post(`/api/blocks/${op.id}/restore`, { position: 'end' });
       return '휴지통에서 되살렸습니다 (부모의 맨 끝에)';
+    case 'set_type': {
+      // 그사이 다른 곳에서 종류를 또 바꿨으면 되돌리지 않는다 (서버에 종류 기준 비교가 없어 먼저 읽어 본다)
+      const now = await c.get(`/api/pages/${op.id}?blocks=false`);
+      if (now?.page?.type !== op.after) {
+        throw new CliError('conflict', `그사이 종류가 바뀌어 되돌리지 않았습니다 (지금 ${now?.page?.type}, 기록 ${op.after})`, { exit: EXIT.CONFLICT });
+      }
+      await c.patch(`/api/blocks/${op.id}`, { type: op.before });
+      return `종류를 되돌렸습니다: ${op.before}`;
+    }
     case 'check':
       await c.patch(`/api/blocks/${op.id}`, { checked: op.before });
       return `체크를 되돌렸습니다 (${op.before ? '체크' : '해제'})`;
@@ -73,7 +83,7 @@ export default [
     usage: 'session history [--limit N]',
     summary: '되돌릴 수 있는 작업 기록 (최근이 위)',
     run: async (ctx, { opts }) => {
-      const n = Number(opts.limit || 20);
+      const n = intOpt(opts.limit, 'limit', { min: 1, def: 20 });
       const list = ctx.session.data.history.slice(-n).reverse();
       ctx.out.ok(list, (l) => table(l, [
         { title: '시각', get: (o) => o.at.replace('T', ' ').slice(0, 19) },
@@ -88,7 +98,7 @@ export default [
     usage: 'session undo [--steps N]',
     summary: '이 서버에서 한 마지막 작업을 되돌린다 (글은 그사이 바뀌었으면 409로 멈춤)',
     run: async (ctx, { opts }) => {
-      const steps = Math.max(1, Number(opts.steps || 1));
+      const steps = intOpt(opts.steps, 'steps', { min: 1, max: 50, def: 1 });
       const hist = ctx.session.data.history;
       const done = [];
       for (let i = 0; i < steps; i += 1) {

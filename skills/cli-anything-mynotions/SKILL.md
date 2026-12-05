@@ -8,7 +8,8 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 ## Codex에서 실행
 
 - 이 SKILL.md가 들어 있는 폴더를 기준으로 `../../bin/mynotions.js`의 절대 경로를 구한다. 현재 작업 폴더를 유지하고 `node "<절대 경로>" --json whoami`로 CLI 인증을 먼저 확인한다. 아래의 `mynotions` 예제도 같은 방식으로 실행한다.
-- CLI는 해당 서버의 저장된 로그인 또는 `MYN_TOKEN`을 사용한다. 인증이 필요하면 사용자가 터미널에서 같은 CLI로 `login`을 실행한다.
+- CLI는 `MYN_TOKEN`, 해당 서버의 저장된 로그인, `MY_NOTIONS_TOKEN` 순서로 토큰을 찾는다. 인증이 필요하면 사용자가 터미널에서 같은 CLI로 `login`을 실행한다.
+- 연결·인증이 안 되면 `doctor --json`으로 원인을 나눈다. 원인은 `data.problems[].cause`에 `network`·`missing_token`·`invalid_token`·`forbidden`·`feature_denied` 중 하나로 나온다.
 - 연결된 My Notions MCP 도구가 있으면 사용할 수 있다. MCP 연결 전에도 CLI로 작업할 수 있다.
 
 ## Claude Code에서 준비
@@ -34,7 +35,7 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 | 코드 | 뜻 | 할 일 |
 |---|---|---|
 | 0 | 성공 | |
-| 2 | 사용법 오류 | `mynotions <명령> --help --json`으로 인자를 확인 |
+| 2 | 사용법 오류 | `mynotions <명령> --help --json`으로 확인 (`args`·`options`에 이름·타입·필수 여부) |
 | 3 | 없음 | ID를 다시 찾기 (`search`, `page list`, `block list`) |
 | 4 | 인증·권한 | 토큰과 기능 묶음 문제. 사용자에게 알리고 멈춤 |
 | 5 | 충돌 | 사용자가 그사이 고쳤음. 아래 "충돌 처리" 참고 |
@@ -50,6 +51,10 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
    mynotions page list --json
    ```
    `search`의 `data[]`는 `{page_id, page_title, block_id, snippet}`입니다.
+   조건을 붙이면 서버가 거른 뒤 나눠 줍니다. 결과는 `data`가 `{hits, total, offset, has_more, next_offset}`이고, `has_more`이면 `--offset <next_offset>`으로 이어 읽습니다.
+   ```bash
+   mynotions search --parent <페이지ID> --kind row --edited-after 2026-12-01 --json
+   ```
 2. **현재 페이지 정하기**
    ```bash
    mynotions page use <페이지ID> --json
@@ -57,23 +62,30 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
    이후 페이지 인자는 `.`으로 쓰거나 생략합니다.
 3. **읽기**
    - 본문 Markdown: `mynotions page show . --json`. 결과는 `data.markdown`입니다.
-   - 블록 ID와 글: `mynotions block list . --json`. 결과는 `data.blocks[]`이고, 각 항목은 `{id, type, text, parent_id, checked?}`입니다.
+   - 긴 문서의 한 구역: `mynotions page show . --heading "개요" --json`. 그 제목부터 같은 수준의 다음 제목 앞까지 나오고, MCP `read_page`와 결과가 같습니다. 블록 범위는 `--from <블록> --to <블록>`으로 줍니다.
+   - 블록 ID와 글: `mynotions block list . --json`. 결과는 `data.blocks[]`이고, 각 항목은 `{id, type, text, parent_id, checked?}`입니다. 블록이 많으면 `--offset`·`--limit`으로 나눠 읽습니다.
 4. **쓰기**
    - 여러 줄이나 서식이 있는 내용은 Markdown으로 붙입니다.
      ```bash
      printf '## 정리\n\n- 항목\n' | mynotions page append . --file - --json
      ```
      한 줄이면 `--markdown "글"`도 됩니다. 셸은 `\n`을 줄바꿈으로 바꾸지 않으므로, 여러 줄은 `--file 경로`나 `--file -`(표준 입력)으로 넘깁니다.
-   - 한 블록의 글 바꾸기는 **반드시 읽었던 글을 `--expect`로** 넘깁니다.
+   - 글의 일부만 고칠 때는 `block replace`를 씁니다. 굵게·링크·코드 같은 서식이 그대로 남습니다. 바꿀 글은 블록 안에 한 번만 있어야 하고, 여러 곳이면 앞뒤 글을 더 넣어 좁힙니다.
+     ```bash
+     mynotions block replace <블록ID> "바꿀 글" "새 글" --json
+     ```
+   - 블록 글 전체를 바꿀 때는 **반드시 읽었던 글을 `--expect`로** 넘깁니다. `set-text`는 서식을 지웁니다.
      ```bash
      mynotions block set-text <블록ID> "새 글" --expect "읽었던 글" --json
      ```
+   - 블록 종류 바꾸기: `mynotions block set-type <블록ID> quote --json` (되돌리기 가능)
    - 블록 하나 넣기: `mynotions block add . "할 일" --type to_do --after <블록ID> --json`
    - 할 일 체크: `mynotions block check <블록ID> --json` (해제는 `--off`)
    - 새 페이지 만들기
      ```bash
      mynotions page create "제목" --parent <상위ID> --markdown "본문" --use --json
      ```
+     본문 저장만 실패하면 오류의 `error.page_id`·`error.stage`(`markdown`)에 이미 만든 페이지가 나옵니다. 다시 만들지 말고 `page append <page_id>`로 이어서 넣습니다.
 5. **확인**
    다시 `page show`로 결과를 읽어 보고, 사용자에게 무엇을 바꿨는지 알립니다.
 
@@ -142,6 +154,7 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
   mynotions comment list . --json
   ```
   결과는 `[{id, block_id, quote, resolved, comments:[{id,text}]}]`입니다.
+  답할 것만 보려면 `--unresolved`를 붙입니다 (해결되지 않은 토론만).
 - 답글 달기
   ```bash
   mynotions comment reply <토론ID> "답변" --json

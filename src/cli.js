@@ -1,7 +1,7 @@
 // mynotions CLI 진입점: 명령 찾기 → 인자 해석 → 실행 → 세션 저장. 명령이 없고 터미널이면 REPL.
 import readline from 'node:readline';
 import { parseArgs } from 'node:util';
-import { Client, DEFAULT_SERVER, resolveServer, resolveToken } from './core/client.js';
+import { Client, DEFAULT_SERVER, fallbackToken, resolveServer, resolveTokenSource } from './core/client.js';
 import { CliError, EXIT, usage } from './core/errors.js';
 import { Session, sessionPath } from './core/session.js';
 import { Output } from './utils/output.js';
@@ -15,7 +15,7 @@ import auth from './commands/auth.js';
 import plugin from './commands/plugin.js';
 import { Credentials, credentialsPath } from './core/credentials.js';
 
-export const VERSION = '0.1.4';
+export const VERSION = '0.1.5';
 export const COMMANDS = [...auth, ...plugin, ...pages, ...blocks, ...databases, ...comments, ...changes, ...sessionCmds];
 
 /** 모든 명령에 붙일 수 있는 옵션 */
@@ -31,6 +31,24 @@ export const GLOBAL_OPTIONS = {
 const VALUE_FLAGS = new Set(Object.entries(GLOBAL_OPTIONS).filter(([, o]) => o.type === 'string').map(([k]) => `--${k}`));
 
 const usageOf = (c) => c.usage || c.path.join(' ');
+
+/** 명령 하나의 구조 정보 (`<명령> --help --json`, #6): 에이전트가 인자·옵션의 타입과 필수 여부를 읽는다 */
+export function commandSchema(c) {
+  return {
+    command: c.path.join(' '),
+    usage: usageOf(c),
+    summary: c.summary || '',
+    ...(c.note ? { note: c.note } : {}),
+    args: (c.args || []).map((a) => ({ name: a.name, required: !a.optional, variadic: Boolean(a.variadic) })),
+    options: Object.entries(c.options || {}).map(([name, o]) => ({
+      name: `--${name}`,
+      type: o.type,
+      multiple: Boolean(o.multiple),
+      ...(o.short ? { short: `-${o.short}` } : {}),
+    })),
+    global_options: Object.entries(GLOBAL_OPTIONS).map(([name, o]) => ({ name: `--${name}`, type: o.type })),
+  };
+}
 
 /** 앞쪽의 낱말(옵션 아닌 것)로 가장 길게 맞는 명령을 찾는다. 전역 값 옵션의 값은 건너뛴다 */
 export function findCommand(argv) {
@@ -79,7 +97,7 @@ export function bindArgs(cmd, positionals) {
 }
 
 const GROUPS = [
-  ['시작', ['login', 'logout', 'whoami', 'info', 'search']],
+  ['시작', ['login', 'logout', 'whoami', 'doctor', 'info', 'search']],
   ['페이지', ['page']],
   ['블록', ['block']],
   ['데이터베이스', ['db']],
@@ -111,7 +129,8 @@ export function helpText(prefix) {
   lines.push(
     '전역 옵션:',
     `  --server <주소>    서버 (기본 ${DEFAULT_SERVER}, 환경 변수 MYN_SERVER). 개발: --server http://127.0.0.1:18899`,
-    '  --token <토큰>     API 토큰 mnt_… (없으면 MYN_TOKEN, 그다음 `mynotions login`으로 저장한 토큰)',
+    '  --token <토큰>     API 토큰 mnt_… (없으면 MYN_TOKEN → `mynotions login`으로 이 서버용으로 저장한 토큰 → MY_NOTIONS_TOKEN).',
+    '                     명령줄 인자는 프로세스 목록에 보이므로 환경 변수나 `login --with-token`을 권장',
     '  --json             결과를 {"ok":true,"data":…} / {"ok":false,"error":…} 한 줄 JSON으로',
     '  --session <파일>   세션 파일 (기본 ~/.mynotions/session.json, 환경 변수 MYN_SESSION)',
     '  --timeout <초>     요청 시간 제한 (기본 30)',
@@ -138,7 +157,7 @@ export async function run(argv, { env = process.env, stdout = process.stdout, st
       if (words[0] === 'help' || (!words.length && values.help) || !words.length) {
         const text = helpText(words[0] === 'help' ? words[1] : undefined);
         if (text === null) throw usage(`알 수 없는 명령 묶음: ${words[1]}`);
-        out.ok(out.json ? { commands: COMMANDS.map((c) => ({ usage: usageOf(c), summary: c.summary })) } : text, (t) => t);
+        out.ok(out.json ? { commands: COMMANDS.map(commandSchema) } : text, (t) => t);
         return EXIT.OK;
       }
       const sub = helpText(words[0]);
@@ -154,30 +173,33 @@ export async function run(argv, { env = process.env, stdout = process.stdout, st
     const opts = parsed.values;
     out = new Output({ json: Boolean(opts.json), stdout, stderr });
     if (opts.help) {
-      out.ok(out.json ? { usage: usageOf(cmd), summary: cmd.summary } : `mynotions ${usageOf(cmd)}\n  ${cmd.summary || ''}`, (t) => t);
+      out.ok(out.json ? commandSchema(cmd) : `mynotions ${usageOf(cmd)}\n  ${cmd.summary || ''}${cmd.note ? `\n  ${cmd.note}` : ''}`, (t) => t);
       return EXIT.OK;
     }
     const args = bindArgs(cmd, parsed.positionals);
 
     const credentials = Credentials.load(credentialsPath(env));
     const server = resolveServer(opts.server, env, credentials.data.default_server);
-    let token = resolveToken(opts.token, env);
-    let tokenSource = opts.token ? '--token' : token ? 'MYN_TOKEN' : null;
+    let { token, source: tokenSource } = resolveTokenSource(opts.token, env);
     if (!token && cmd.path[0] !== 'login') {
       token = credentials.get(server);
       if (token) tokenSource = credentials.file;
+      // 이 서버용 로그인도 없으면 로컬 에이전트 스킬의 MY_NOTIONS_TOKEN (#6)
+      if (!token) ({ token, source: tokenSource } = fallbackToken(env));
     }
     const session = state?.session || Session.load(sessionPath(opts.session, env));
     const timeoutSec = opts.timeout !== undefined ? Number(opts.timeout) : 30;
     if (!(timeoutSec > 0)) throw usage(`--timeout은 양수(초)여야 합니다: ${opts.timeout}`);
     const client = new Client({ server, token, tabId: session.data.tabId, timeoutMs: timeoutSec * 1000, fetchImpl });
     const ctx = { client, session, out, server, token, tokenSource, credentials, dirty: false };
+    let code;
     try {
-      await cmd.run(ctx, { args, opts });
+      // 결과는 찍었지만 종료 코드로 상태를 알릴 명령(doctor)은 숫자를 돌려준다
+      code = await cmd.run(ctx, { args, opts });
     } finally {
       if (ctx.dirty) session.save();
     }
-    return EXIT.OK;
+    return typeof code === 'number' ? code : EXIT.OK;
   } catch (e) {
     if (!(e instanceof CliError) && process.env.MYN_DEBUG) stderr.write(`${e.stack}\n`);
     return out.fail(e);

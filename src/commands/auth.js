@@ -39,6 +39,91 @@ export async function verifyToken(ctx, token) {
   }
 }
 
+/** 토큰으로 읽어 보는 기능 묶음 (바꾸지 않는 요청만). 쓰기 권한은 변경 없이 확인할 수 없어 보지 않는다 */
+const PROBES = [
+  ['pages_read', '/api/pages/tree'],
+  ['search', '/api/search?q=&limit=1'],
+  ['databases_read', '/api/databases'],
+];
+
+/**
+ * 연결 진단 (#1): 인증 정보 유무, 네트워크 실패, 서버가 확인해 준 인증·권한 오류를 나눈다.
+ * 결과에는 토큰 값을 넣지 않는다 (가린 앞뒤 글자만). 반환: { report, exit }
+ */
+export async function diagnose(ctx) {
+  const report = {
+    server: ctx.server,
+    token: { present: Boolean(ctx.token), source: ctx.tokenSource, masked: maskToken(ctx.token) },
+    network: null,
+    authentication: null,
+    auth: null,
+    permissions: {},
+    problems: [],
+    ok: false,
+  };
+  const problem = (cause, message, hint, exit) => {
+    report.problems.push({ cause, message, ...(hint ? { hint } : {}) });
+    return exit;
+  };
+  // 1. 서버에 닿는가 (/getStatus는 인증 없이 열린다)
+  try {
+    const s = await ctx.client.get('/getStatus');
+    report.network = { ok: true };
+    report.authentication = s?.authentication ?? 'none';
+  } catch (e) {
+    if (e.code === 'network') {
+      report.network = { ok: false, reason: e.message };
+      return { report, exit: problem('network', e.message, e.hint, EXIT.NETWORK) };
+    }
+    report.network = { ok: true, status: e.status ?? null };
+    report.authentication = 'unknown';
+  }
+  // 2. 인증 정보
+  if (!ctx.token) {
+    if (report.authentication === 'none') {
+      report.auth = { status: 'not_required' };
+      report.ok = true;
+      return { report, exit: EXIT.OK };
+    }
+    report.auth = { status: 'missing' };
+    return { report, exit: problem('missing_token', '인증 정보가 없습니다', '`mynotions login`으로 토큰을 저장하거나 MYN_TOKEN·MY_NOTIONS_TOKEN을 정하세요', EXIT.AUTH) };
+  }
+  // 3. 서버가 확인해 준 인증·권한
+  for (const [name, path] of PROBES) {
+    try {
+      await ctx.client.get(path);
+      report.permissions[name] = 'ok';
+    } catch (e) {
+      if (e.code === 'network') {
+        report.permissions[name] = 'network';
+        return { report, exit: problem('network', e.message, e.hint, EXIT.NETWORK) };
+      }
+      report.permissions[name] = e.status === 401 ? 'unauthorized' : e.status === 403 ? 'forbidden' : `error_${e.status ?? e.code}`;
+    }
+  }
+  const values = Object.values(report.permissions);
+  let exit = EXIT.OK;
+  if (values.includes('unauthorized')) {
+    report.auth = { status: 'invalid' };
+    exit = problem('invalid_token', '서버가 토큰을 받지 않았습니다 (401)', '토큰이 폐기·만료됐는지 확인하고 새로 발급해 `mynotions login`으로 저장하세요', EXIT.AUTH);
+  } else if (values.every((v) => v === 'forbidden')) {
+    // 403만으로는 외부 접근 꺼짐·허용 IP 밖·기능 묶음 없음을 가를 근거가 없다
+    report.auth = { status: 'forbidden', cause: 'undetermined' };
+    exit = problem('forbidden', '토큰은 있지만 모든 읽기 요청이 403입니다 (원인 미확정)',
+      '설정 → 권한 · 외부 접근 탭에서 ① 외부 접근이 켜져 있는지 ② 지금 IP가 허용 IP 안인지 ③ 토큰에 기능 묶음이 허용됐는지 확인하세요', EXIT.AUTH);
+  } else {
+    report.auth = { status: 'valid' };
+    const denied = Object.entries(report.permissions).filter(([, v]) => v === 'forbidden').map(([k]) => k);
+    if (denied.length) {
+      exit = problem('feature_denied', `이 토큰에 허용되지 않은 기능 묶음: ${denied.join(', ')}`, '쓰려면 설정 → 권한 · 외부 접근 탭에서 이 묶음을 허용하세요', EXIT.AUTH);
+    }
+    const other = Object.entries(report.permissions).filter(([, v]) => v.startsWith('error_'));
+    if (other.length && exit === EXIT.OK) exit = problem('server_error', `확인 중 오류: ${other.map(([k, v]) => `${k}=${v}`).join(', ')}`, undefined, EXIT.ERROR);
+  }
+  report.ok = exit === EXIT.OK;
+  return { report, exit };
+}
+
 export default [
   {
     path: ['login'],
@@ -97,6 +182,26 @@ export default [
         x.token ? `상태       ${x.valid ? '유효' : '무효 → mynotions login으로 다시 저장'}` : null,
         x.warning ? `⚠ ${x.warning}` : null,
       ].filter(Boolean).join('\n'));
+    },
+  },
+  {
+    path: ['doctor'],
+    usage: 'doctor',
+    summary: '연결 진단: 인증 정보 유무, 네트워크, 토큰 인증(401)·권한(403)을 나눠 알려 준다 (토큰 값은 출력하지 않음). 문제가 있으면 종료 코드 7(네트워크)·4(인증·권한)',
+    note: '읽기 권한(pages_read·search·databases_read)만 확인합니다. 쓰기 권한은 바꾸지 않고는 확인할 수 없어 보지 않습니다',
+    run: async (ctx) => {
+      const { report, exit } = await diagnose(ctx);
+      const mark = (v) => (v === 'ok' ? '✔' : '✖');
+      ctx.out.ok(report, (r) => [
+        `서버       ${r.server}`,
+        `토큰       ${r.token.present ? `${r.token.masked} (${r.token.source})` : '없음'}`,
+        `네트워크   ${r.network?.ok ? '✔ 연결됨' : `✖ ${r.network?.reason ?? '연결 안 됨'}`}${r.authentication ? ` (인증 ${r.authentication})` : ''}`,
+        r.auth ? `인증       ${{ valid: '✔ 유효', not_required: '✔ 필요 없음 (로컬 모드)', missing: '✖ 인증 정보 없음', invalid: '✖ 무효 (401)', forbidden: '✖ 403 (원인 미확정)' }[r.auth.status] ?? r.auth.status}` : null,
+        Object.keys(r.permissions).length ? `읽기 권한  ${Object.entries(r.permissions).map(([k, v]) => `${mark(v)} ${k}`).join('  ')}` : null,
+        ...r.problems.map((p) => `\n✖ ${p.message}${p.hint ? `\n  → ${p.hint}` : ''}`),
+        r.ok ? '\n✔ 문제 없음' : null,
+      ].filter((x) => x !== null).join('\n'));
+      return exit;
     },
   },
 ];

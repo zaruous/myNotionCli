@@ -8,6 +8,16 @@ export function needId(value, what = 'ID') {
   return value;
 }
 
+/** 정수 옵션: 없으면 기본값, 정수가 아니거나 범위 밖이면 사용법 오류 (NaN이 조용히 흘러가지 않게) */
+export function intOpt(value, name, { min = 0, max = Infinity, def } = {}) {
+  if (value === undefined) return def;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw usage(`--${name}는 ${min}${Number.isFinite(max) ? `~${max}` : ' 이상'}의 정수여야 합니다: ${value}`);
+  }
+  return n;
+}
+
 /** 페이지 인자: 생략하거나 "."이면 현재 페이지(`page use`) */
 export function pageOf(ctx, value) {
   const v = value === undefined || value === '.' ? ctx.session.data.currentPage : value;

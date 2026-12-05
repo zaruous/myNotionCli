@@ -122,7 +122,7 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 | 항목 | 정하는 순서 | 기본값 |
 |---|---|---|
 | 서버 | `--server` > `MYN_SERVER` | `https://kyj.taild9f5f3.ts.net` (운영) |
-| 토큰 | `--token` > `MYN_TOKEN` > `login`으로 저장한 토큰(그 서버용) | 없음 |
+| 토큰 | `--token` > `MYN_TOKEN` > `login`으로 저장한 토큰(그 서버용) > `MY_NOTIONS_TOKEN` | 없음 |
 | 세션 파일 | `--session` > `MYN_SESSION` | `~/.mynotions/session.json` |
 | 로그인 파일 | `MYN_CREDENTIALS` | `~/.mynotions/credentials.json` |
 
@@ -130,25 +130,44 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 
 개발할 때는 `--server http://127.0.0.1:18899`처럼 로컬 서버를 지정합니다. 로컬 SQLite 모드는 토큰 없이 됩니다.
 
+`MY_NOTIONS_TOKEN`은 로컬 에이전트 스킬이 쓰는 이름입니다. 그 서버용으로 `login`한 토큰이 없을 때만 씁니다. `--token`은 명령줄에 남아 프로세스 목록에 보이므로 환경 변수나 `login --with-token`을 권장합니다.
+
+연결이 안 되면 `mynotions doctor --json`으로 원인을 나눠 봅니다.
+- 원인은 인증 정보 없음, 네트워크, 토큰 무효(401), 권한(403) 중 하나로 나옵니다.
+- 모든 읽기 요청이 403이면 원인을 하나로 정할 근거가 없어 "원인 미확정"으로 표시하고, 확인할 설정을 안내합니다. 가능한 원인은 외부 접근 꺼짐, 허용 IP 밖, 기능 묶음 없음입니다.
+- 토큰 값은 출력하지 않습니다.
+
+### 자체 호스팅 서버와 플러그인
+
+- **Claude Code 플러그인**
+  - MCP 주소는 플러그인 설정의 서버 주소(`${user_config.server}/mcp`)를 따릅니다. 그래서 자체 호스팅 서버도 설정에서 주소만 바꾸면 됩니다.
+  - `.claude-plugin/plugin.json`의 `network.hosts`에는 기본 운영 도메인만 적혀 있습니다. 실행 환경이 이 목록으로 접속을 제한한다면 자체 호스팅 도메인을 직접 더해야 합니다.
+- **Codex 플러그인**
+  - 번들 `mcp.json`의 MCP 주소가 운영 서버(`https://kyj.taild9f5f3.ts.net/mcp`)로 고정되어 있습니다.
+  - 자체 호스팅 서버의 MCP를 쓰려면 설치 경로(`installedPath`)의 `mcp.json`에서 주소를 바꿉니다.
+  - CLI는 `MYN_SERVER`나 `--server`로 따로 정합니다.
+
 ## 명령
 
 | 묶음 | 명령 | 필요한 토큰 권한 |
 |---|---|---|
-| 시작 | `login`, `logout`, `whoami` | - |
+| 시작 | `login`, `logout`, `whoami`, `doctor` | - |
 | 시작 | `info` | - |
-| 시작 | `search <검색어>` | `search` |
+| 시작 | `search [검색어] [--parent --kind --edited-after --edited-before --offset --limit]` | `search` |
 | 페이지 | `page list` | `pages_read` |
-| 페이지 | `page show [페이지] [--blocks]` | `pages_read` |
+| 페이지 | `page show [페이지] [--blocks \| --heading <제목> \| --from <블록> --to <블록>]` | `pages_read` (구역 읽기는 서버 MCP `read_page`) |
 | 페이지 | `page use <페이지>` | `pages_read` |
 | 페이지 | `page backlinks` | `pages_read` |
 | 페이지 | `page create <제목> [--parent] [--markdown/--file] [--use]` | `pages_write` |
-| 페이지 | `page append` | `pages_write` |
+| 페이지 | `page append [--after <블록> \| --before <블록>]` | `pages_write` |
 | 페이지 | `page rename` | `pages_write` |
 | 페이지 | `page move` | `pages_delete` |
 | 페이지 | `page delete` | `pages_delete` |
-| 블록 | `block list` | `pages_read` |
+| 블록 | `block list [--offset N] [--limit N]` | `pages_read` |
 | 블록 | `block get <ID…>` | `pages_read` |
 | 블록 | `block set-text <블록> <글> [--expect/--force]` | `pages_write` |
+| 블록 | `block replace <블록> <바꿀 글> <새 글> [--force]` (서식 보존) | `pages_write` |
+| 블록 | `block set-type <블록> <종류>` | `pages_write` |
 | 블록 | `block check` | `pages_write` |
 | 블록 | `block add` | `pages_write` |
 | 블록 | `block delete` | `pages_delete` |
@@ -157,7 +176,7 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 | 데이터베이스 | `db show <DB>` | `databases_read` |
 | 데이터베이스 | `db add-row <DB> --title --set 이름=값` | `pages_write` |
 | 데이터베이스 | `db set <행> [--title] [--set 이름=값] [--force]` | `pages_write` |
-| 댓글 | `comment list` | `comments_read` |
+| 댓글 | `comment list [--unresolved]` | `comments_read` |
 | 댓글 | `comment add` | `comments_write` |
 | 댓글 | `comment reply` | `comments_write` |
 | 댓글 | `comment resolve` | `comments_manage` |
@@ -180,7 +199,7 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 
 ## 덮어쓰기 방지
 
-`block set-text`, `page rename`, `db set`은 서버에 기준 값(`base_title`·`base_properties`)을 함께 보냅니다.
+`block set-text`, `block replace`, `page rename`, `db set`은 서버에 기준 값(`base_title`·`base_properties`)을 함께 보냅니다.
 CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부하고, CLI는 종료 코드 5로 끝냅니다.
 이때 `--json`의 `error.latest`에 최신 내용이 담깁니다.
 

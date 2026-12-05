@@ -1,19 +1,30 @@
 // 블록 명령: 목록·읽기·텍스트 바꾸기(덮어쓰기 방지)·체크·추가·삭제·되살리기
-import { plain, summarizeBlock, titleOf, toRich } from '../core/richtext.js';
+import { usage } from '../core/errors.js';
+import { plain, replaceInRich, summarizeBlock, titleOf, toRich } from '../core/richtext.js';
 import { blockLines } from './pages.js';
-import { needId, pageOf, readNode, record } from './common.js';
+import { intOpt, needId, pageOf, readNode, record } from './common.js';
 
 export default [
   {
     path: ['block', 'list'],
     args: [{ name: 'page', optional: true }],
-    usage: 'block list [<페이지|.>]',
-    summary: '페이지의 블록 ID·종류·글 (블록을 고치기 전에 ID를 찾는다)',
-    run: async (ctx, { args }) => {
+    options: { offset: { type: 'string' }, limit: { type: 'string' } },
+    usage: 'block list [<페이지|.>] [--offset N] [--limit N]',
+    summary: '페이지의 블록 ID·종류·글 (블록을 고치기 전에 ID를 찾는다). 긴 문서는 --offset·--limit로 나눠 읽는다',
+    run: async (ctx, { args, opts }) => {
       const id = pageOf(ctx, args.page);
+      const offset = intOpt(opts.offset, 'offset', { min: 0, def: 0 });
+      const limit = intOpt(opts.limit, 'limit', { min: 1 });
       const d = await readNode(ctx, id);
-      const blocks = (d.descendants || []).map(summarizeBlock);
-      ctx.out.ok({ page: id, title: titleOf(d.page), blocks }, (x) => `# ${x.title || '(제목 없음)'}  (${id})\n${blockLines(d.page, x.blocks) || '(블록 없음)'}`);
+      const all = (d.descendants || []).map(summarizeBlock);
+      const paged = opts.offset !== undefined || opts.limit !== undefined;
+      const end = limit === undefined ? all.length : Math.min(all.length, offset + limit);
+      const blocks = all.slice(offset, end);
+      const data = { page: id, title: titleOf(d.page), blocks };
+      if (paged) Object.assign(data, { total: all.length, offset, has_more: end < all.length, next_offset: end < all.length ? end : null });
+      // 들여쓰기는 전체 순서에서 계산한 뒤 자른다 (잘린 앞부분의 부모 깊이를 잃지 않게)
+      const lines = blockLines(d.page, all).split('\n').slice(offset, end).join('\n');
+      ctx.out.ok(data, (x) => `# ${x.title || '(제목 없음)'}  (${id})\n${(all.length ? lines : '') || '(블록 없음)'}${x.has_more ? `\n… 다음: --offset ${x.next_offset}` : ''}`);
     },
   },
   {
@@ -45,6 +56,50 @@ export default [
       await ctx.client.patch(`/api/blocks/${id}`, body);
       record(ctx, { op: 'set_text', id, before, after, label: `글 바꾸기: ${plain(before).slice(0, 30)}` });
       ctx.out.ok({ id, text: args.text, previous: plain(before) }, (x) => `바꿨습니다: ${JSON.stringify(x.previous)} → ${JSON.stringify(x.text)}`);
+    },
+  },
+  {
+    path: ['block', 'replace'],
+    args: [{ name: 'block' }, { name: 'find' }, { name: 'text' }],
+    options: { force: { type: 'boolean' } },
+    usage: 'block replace <블록> <바꿀 글> <새 글> [--force]',
+    summary: '블록 글의 한 곳만 바꾸기. 굵게·링크·코드 같은 서식은 그대로 둔다 (set-text는 서식이 지워진다). 그사이 바뀌었으면 409',
+    note: '바꿀 글은 블록 안에 정확히 한 번 있어야 합니다 (여러 곳이면 앞뒤 글을 더 넣어 하나로 좁히세요). 멘션(‣)에 걸치는 글은 바꾸지 않습니다',
+    run: async (ctx, { args, opts }) => {
+      const id = needId(args.block, '블록 ID');
+      if (!args.find) throw usage('바꿀 글이 비었습니다');
+      const d = await readNode(ctx, id);
+      const before = d.page.properties?.title || [];
+      const r = replaceInRich(before, args.find, args.text);
+      if (r.count === 0) throw usage(`블록에 ${JSON.stringify(args.find)}가 없습니다`, `지금 글: ${JSON.stringify(plain(before).slice(0, 200))}`);
+      if (r.count > 1) throw usage(`${JSON.stringify(args.find)}가 ${r.count}곳에 있습니다`, '앞뒤 글을 더 넣어 한 곳으로 좁히세요');
+      if (r.mention) throw usage('멘션(‣)에 걸쳐 바꿀 수 없습니다', '멘션 앞뒤의 글만 바꾸세요');
+      const body = { title: r.rich };
+      if (!opts.force) body.base_title = before;
+      await ctx.client.patch(`/api/blocks/${id}`, body);
+      record(ctx, { op: 'set_text', id, before, after: r.rich, label: `글 바꾸기: ${args.find.slice(0, 20)} → ${args.text.slice(0, 20)}` });
+      ctx.out.ok({ id, text: plain(r.rich), previous: plain(before) }, (x) => `바꿨습니다: ${JSON.stringify(x.previous)} → ${JSON.stringify(x.text)}`);
+    },
+  },
+  {
+    path: ['block', 'set-type'],
+    args: [{ name: 'block' }, { name: 'type' }],
+    usage: 'block set-type <블록> <종류>   (text|header|sub_header|sub_sub_header|bulleted_list|numbered_list|to_do|toggle|quote|callout|code …)',
+    summary: '블록 종류 바꾸기 (글·하위 블록은 그대로). session undo로 되돌릴 수 있다',
+    run: async (ctx, { args }) => {
+      const id = needId(args.block, '블록 ID');
+      if (!/^[a-z_]+$/.test(args.type)) throw usage(`종류 이름이 아닙니다: ${args.type}`);
+      if (['page', 'collection_view'].includes(args.type)) throw usage(`${args.type}로는 바꿀 수 없습니다`, '페이지·데이터베이스는 웹 화면에서 만드세요');
+      const d = await readNode(ctx, id);
+      const before = d.page.type;
+      if (['page', 'collection_view'].includes(before)) throw usage(`${before} 블록의 종류는 바꿀 수 없습니다`);
+      if (before === args.type) {
+        ctx.out.ok({ id, type: before, previous: before, changed: false }, () => `이미 ${before}입니다`);
+        return;
+      }
+      await ctx.client.patch(`/api/blocks/${id}`, { type: args.type });
+      record(ctx, { op: 'set_type', id, before, after: args.type, label: `종류 바꾸기: ${before} → ${args.type}` });
+      ctx.out.ok({ id, type: args.type, previous: before, changed: true }, (x) => `종류: ${x.previous} → ${x.type}`);
     },
   },
   {

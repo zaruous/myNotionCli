@@ -127,7 +127,12 @@ export default [
     usage: 'upload <파일> [--name <표시 이름>]',
     summary: '파일·이미지 업로드 → 주소(url). 본문에는 page append의 Markdown ![설명](url)로 넣는다',
     run: async (ctx, { args, opts }) => {
-      const buf = fs.readFileSync(args.file);
+      let buf;
+      try {
+        buf = fs.readFileSync(args.file);
+      } catch (e) {
+        throw usage(`파일을 읽을 수 없습니다: ${args.file} (${e.code || e.message})`);
+      }
       const name = opts.name || path.basename(args.file);
       const r = await ctx.client.request('POST', `/api/upload?name=${encodeURIComponent(name)}`, { raw: buf });
       const isImage = String(r?.mime || '').startsWith('image/');
