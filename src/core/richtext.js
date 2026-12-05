@@ -43,5 +43,47 @@ export function summarizeBlock(b) {
   return out;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * 리치 텍스트에서 find가 한 곳에만 있으면 repl로 바꾼다. 다른 글자의 서식(굵게·링크·코드)은 그대로 두고,
+ * 바꾼 글은 일치가 시작된 조각의 서식을 따른다. 멘션(‣)에 걸치면 바꾸지 않는다.
+ * 반환: { count, rich? , mention? } — count가 1이고 mention이 아닐 때만 rich가 있다
+ */
+export function replaceInRich(rich, find, repl) {
+  const segs = (Array.isArray(rich) ? rich : []).filter(Array.isArray);
+  const textOf = (s) => (typeof s[0] === 'string' ? s[0] : '');
+  const all = segs.map(textOf).join('');
+  if (!find) return { count: 0 };
+  let count = 0;
+  let start = -1;
+  for (let i = all.indexOf(find); i >= 0; i = all.indexOf(find, i + find.length)) {
+    if (count === 0) start = i;
+    count += 1;
+  }
+  if (count !== 1) return { count };
+  const end = start + find.length;
+  const out = [];
+  let pos = 0;
+  let inserted = false;
+  for (const s of segs) {
+    const t = textOf(s);
+    const a = pos;
+    const b = pos + t.length;
+    pos = b;
+    const fmt = s.slice(1);
+    if (b <= start || a >= end) {
+      out.push(s);
+      continue;
+    }
+    if (t === '‣' && fmt.length) return { count, mention: true };
+    if (a < start) out.push([t.slice(0, start - a), ...fmt]);
+    if (!inserted) {
+      if (repl) out.push([repl, ...fmt]);
+      inserted = true;
+    }
+    if (b > end) out.push([t.slice(end - a), ...fmt]);
+  }
+  return { count, rich: out };
+}
+
+const UUID =/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (s) => typeof s === 'string' && UUID.test(s);

@@ -26,6 +26,13 @@ npm run test:e2e     # E2E만
 | `findCommand`·`bindArgs` | 전역 옵션 값 건너뛰기, 필수·가변 인자, 남는 인자 |
 | `splitLine` | REPL 따옴표·이스케이프 |
 | `run` | 사용법 오류(2: 잘못된 `--count`·`--wait`·빈 `db set` 포함), 가짜 서버의 409 → 종료 코드 5와 최신 내용, `db set --title/--set/--force` 및 `undo` 기준 값 전송, 실패한 작업 미기록 |
+| `replaceInRich` (`block replace`) | 서식 있는 조각 안·여러 조각에 걸친 일치, 빈 새 글, 0곳·여러 곳, 멘션 거부 |
+| 정수 옵션 | `--steps`·`--limit`·`--offset`·`--kind` 잘못된 값, 검색어·조건 없음, `page delete .`, `--after`+`--before`, 없는 업로드 파일 → 종료 2 |
+| `search` 조건 | `parent_id`·`kind`·`edited_after`·`offset`·`limit` 매개변수, 감싼 응답 그대로·사람용 범위 표시, 조건 없으면 배열 |
+| 토큰 순서 (#6) | `MYN_TOKEN` > 서버별 저장 토큰 > `MY_NOTIONS_TOKEN`, `whoami`의 출처 |
+| `--help --json` (#6) | `args`(필수·가변)·`options`(타입·다중)·`global_options`·`note`, `help --json` 전체 |
+| `doctor` (#1) | 로컬(필요 없음), 인증 정보 없음, 401, 403 전부(원인 미확정)·일부(기능 묶음), 시간 초과 → 종료 0·4·7, 토큰 값 미노출 |
+| `page create` 실패 (#1) | 본문 저장 실패 시 `error.page_id`·`stage`, 되돌리기 기록 유지 |
 
 ## E2E 테스트 (`e2e.test.js`)
 
@@ -53,12 +60,16 @@ npm run test:e2e     # E2E만
 | 없는 ID | 종료 코드 3 |
 | `login` / `whoami` / `logout` | 잘못된 모양은 종료 2, 저장·출처 표시·지우기 (로컬 모드라 서버 검사는 통과) |
 | `page delete` + `undo` | 페이지가 되살아나는지 |
+| 에이전트 사용성 (#5·#1·#6) | `page show --heading`(MCP `read_page`와 같은 구역, 없는 제목은 제목 목록), `search --parent --limit --offset` 페이징, `page append --before`, `block replace` 서식 보존·여러 곳 거부·`undo`, `block set-type`+`undo`, `block list --offset --limit`, `comment list --unresolved`, `doctor` |
 
-## 최근 결과 (2026-12-05, Windows, Node)
+- 서버 바이너리는 `target/release`와 `target/debug` 중 **더 최근에 빌드한 것**을 씁니다 (오래된 release가 남아 새 서버 기능을 시험하지 못하는 일을 막는다).
+- CLI 프로세스의 `MYN_TOKEN`·`MY_NOTIONS_TOKEN`·`MYN_SERVER`는 비워 실행합니다 (개발자 PC의 실제 토큰을 쓰지 않게).
+
+## 최근 결과 (2026-12-05, Windows, Node, v0.1.5)
 
 ```
-ℹ tests 30
-ℹ pass 30
+ℹ tests 38
+ℹ pass 38
 ℹ fail 0
 ```
 

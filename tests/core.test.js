@@ -267,3 +267,145 @@ test('db set: --title·--set 동시 수정, base_title·base_properties 전송, 
   assert.deepEqual(patches[2], { title: [['강제 제목']] });
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// ---------------------------------------------------------------- #1·#5·#6: 에이전트 사용성
+
+test('block replace: 한 곳만, 서식 보존, 여러 조각에 걸친 일치, 멘션 거부', async () => {
+  const { replaceInRich } = await import('../src/core/richtext.js');
+  const rich = [['앞 '], ['굵은 글', [['b']]], [' 뒤 '], ['링크', [['a', 'https://x']]]];
+  // 서식 있는 조각 안: 서식을 지킨다
+  assert.deepEqual(replaceInRich(rich, '굵은', '진한').rich, [['앞 '], ['진한', [['b']]], [' 글', [['b']]], [' 뒤 '], ['링크', [['a', 'https://x']]]]);
+  // 조각에 걸친 일치: 시작 조각의 서식을 따르고 나머지 조각은 잘린 채 남는다
+  assert.deepEqual(replaceInRich(rich, '앞 굵', 'X').rich, [['X'], ['은 글', [['b']]], [' 뒤 '], ['링크', [['a', 'https://x']]]]);
+  // 지우기(빈 새 글)
+  assert.deepEqual(replaceInRich([['abc']], 'b', '').rich, [['a'], ['c']]);
+  assert.equal(replaceInRich(rich, '없음', 'x').count, 0);
+  assert.equal(replaceInRich([['a a']], 'a', 'b').count, 2);
+  const m = replaceInRich([['보러 '], ['‣', [['p', ID]]], [' 가기']], ' ‣ ', 'x');
+  assert.equal(m.mention, true);
+  assert.equal(m.rich, undefined);
+});
+
+test('run: 정수 옵션 검사 (NaN이 조용히 흘러가지 않음)', async () => {
+  const env = { MYN_SESSION: path.join(os.tmpdir(), 'myn-none.json'), MYN_CREDENTIALS: path.join(os.tmpdir(), 'myn-none-c.json') };
+  const code = async (...argv) => run([...argv, '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl: async () => Response.json([]) });
+  assert.equal(await code('session', 'undo', '--steps', 'abc'), EXIT.USAGE);
+  assert.equal(await code('session', 'history', '--limit', '0'), EXIT.USAGE);
+  assert.equal(await code('search', 'x', '--limit', 'many'), EXIT.USAGE);
+  assert.equal(await code('search', 'x', '--offset', '-1'), EXIT.USAGE);
+  assert.equal(await code('search', 'x', '--kind', 'table'), EXIT.USAGE);
+  assert.equal(await code('search'), EXIT.USAGE, '검색어도 조건도 없음');
+  assert.equal(await code('block', 'list', ID, '--limit', '0'), EXIT.USAGE);
+  assert.equal(await code('page', 'delete', '.'), EXIT.USAGE);
+  assert.equal(await code('page', 'append', ID, '--markdown', 'x', '--after', ID, '--before', ID), EXIT.USAGE);
+  assert.equal(await code('upload', path.join(os.tmpdir(), 'myn-없는-파일.bin')), EXIT.USAGE);
+});
+
+test('search: 조건은 서버 매개변수로, 감싼 응답 그대로 (조건 없으면 예전 배열)', async () => {
+  const urls = [];
+  const wrapped = { hits: [{ page_id: ID, page_title: 'A', snippet: 's' }], total: 3, offset: 1, has_more: true, next_offset: 2 };
+  const fetchImpl = async (url) => { urls.push(new URL(url)); return Response.json(urls.at(-1).searchParams.has('offset') ? wrapped : [{ page_id: ID }]); };
+  const env = { MYN_SESSION: path.join(os.tmpdir(), 'myn-none.json'), MYN_CREDENTIALS: path.join(os.tmpdir(), 'myn-none-c.json') };
+  const out = sink();
+  assert.equal(await run(['search', '--parent', ID, '--kind', 'row', '--edited-after', '2026-12-01', '--offset', '1', '--limit', '1', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl }), EXIT.OK);
+  const q = urls[0].searchParams;
+  assert.deepEqual([q.get('q'), q.get('parent_id'), q.get('kind'), q.get('edited_after'), q.get('offset'), q.get('limit')], ['', ID, 'row', '2026-12-01', '1', '1']);
+  assert.deepEqual(JSON.parse(out.text).data, wrapped);
+  const human = sink();
+  await run(['search', '--parent', ID, '--offset', '1', '--server', 'http://fake'], { stdout: human, stderr: sink(), env, fetchImpl });
+  assert.match(human.text, /2–2 \/ 전체 3\)  → 다음: --offset 2/);
+  const plainOut = sink();
+  await run(['search', 'x', '--json', '--server', 'http://fake'], { stdout: plainOut, stderr: sink(), env, fetchImpl });
+  assert.ok(Array.isArray(JSON.parse(plainOut.text).data), '조건 없으면 배열 그대로');
+  assert.equal(urls[2].searchParams.get('limit'), '30');
+});
+
+test('토큰 순서: --token > MYN_TOKEN > 이 서버용 login > MY_NOTIONS_TOKEN (#6)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-'));
+  const env = { MYN_SESSION: path.join(dir, 's.json'), MYN_CREDENTIALS: path.join(dir, 'c.json'), MY_NOTIONS_TOKEN: 'mnt_skill' };
+  const stored = `mnt_${'d'.repeat(64)}`;
+  new Credentials(env.MYN_CREDENTIALS, { servers: { 'http://saved': { token: stored } } }).save();
+  const seen = [];
+  const fetchImpl = async (url, init) => { seen.push(init.headers.Authorization); return Response.json([]); };
+  const go = (server, extra = {}) => run(['search', 'x', '--json', '--server', server], { stdout: sink(), stderr: sink(), env: { ...env, ...extra }, fetchImpl });
+  await go('http://saved');
+  await go('http://other');
+  await go('http://other', { MYN_TOKEN: 'mnt_env' });
+  assert.deepEqual(seen, [`Bearer ${stored}`, 'Bearer mnt_skill', 'Bearer mnt_env']);
+  // whoami는 출처를 MY_NOTIONS_TOKEN으로 알려 준다
+  const out = sink();
+  const status = async (url) => (url.endsWith('/getStatus') ? Response.json({ authentication: 'token' }) : Response.json({ seq: 1 }));
+  await run(['whoami', '--json', '--server', 'http://other'], { stdout: out, stderr: sink(), env, fetchImpl: status });
+  assert.equal(JSON.parse(out.text).data.token_source, 'MY_NOTIONS_TOKEN');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('<명령> --help --json: 인자·옵션 구조 (#6)', async () => {
+  const out = sink();
+  assert.equal(await run(['db', 'set', '--help', '--json'], { stdout: out, stderr: sink(), env: {} }), EXIT.OK);
+  const d = JSON.parse(out.text).data;
+  assert.equal(d.command, 'db set');
+  assert.deepEqual(d.args, [{ name: 'row', required: true, variadic: false }]);
+  assert.deepEqual(d.options.find((o) => o.name === '--set'), { name: '--set', type: 'string', multiple: true });
+  assert.deepEqual(d.options.find((o) => o.name === '--force'), { name: '--force', type: 'boolean', multiple: false });
+  assert.ok(d.global_options.some((o) => o.name === '--server' && o.type === 'string'));
+  const del = sink();
+  await run(['page', 'delete', '--help', '--json'], { stdout: del, stderr: sink(), env: {} });
+  assert.match(JSON.parse(del.text).data.note, /"\."는 받지 않습니다/);
+  const all = sink();
+  await run(['help', '--json'], { stdout: all, stderr: sink(), env: {} });
+  assert.ok(JSON.parse(all.text).data.commands.every((c) => Array.isArray(c.args) && Array.isArray(c.options)));
+});
+
+test('doctor: 인증 정보 없음·401·403(전부/일부)·시간 초과를 나누고 토큰은 드러내지 않는다 (#1)', async () => {
+  const token = `mnt_${'f'.repeat(64)}`;
+  const env = { MYN_SESSION: path.join(os.tmpdir(), 'myn-none.json'), MYN_CREDENTIALS: path.join(os.tmpdir(), 'myn-none-c.json') };
+  const doctor = async (fetchImpl, extra = []) => {
+    const out = sink();
+    const code = await run(['doctor', '--json', '--server', 'http://fake', ...extra], { stdout: out, stderr: sink(), env, fetchImpl });
+    return { code, text: out.text, data: JSON.parse(out.text).data };
+  };
+  const server = (auth, byPath = {}) => async (url) => {
+    const p = new URL(url).pathname;
+    if (p === '/getStatus') return Response.json({ authentication: auth });
+    const status = byPath[p] ?? 200;
+    return status === 200 ? Response.json([]) : Response.json({ error: 'x' }, { status });
+  };
+  let r = await doctor(server('none'));
+  assert.equal(r.code, EXIT.OK);
+  assert.equal(r.data.auth.status, 'not_required');
+  r = await doctor(server('token'));
+  assert.deepEqual([r.code, r.data.auth.status, r.data.problems[0].cause], [EXIT.AUTH, 'missing', 'missing_token']);
+  r = await doctor(server('token', { '/api/pages/tree': 401, '/api/search': 401, '/api/databases': 401 }), ['--token', token]);
+  assert.deepEqual([r.code, r.data.auth.status], [EXIT.AUTH, 'invalid']);
+  assert.ok(!r.text.includes(token), '토큰 값은 출력하지 않는다');
+  assert.equal(r.data.token.masked, maskToken(token));
+  r = await doctor(server('token', { '/api/pages/tree': 403, '/api/search': 403, '/api/databases': 403 }), ['--token', token]);
+  assert.deepEqual([r.code, r.data.auth.status, r.data.auth.cause], [EXIT.AUTH, 'forbidden', 'undetermined']);
+  r = await doctor(server('token', { '/api/databases': 403 }), ['--token', token]);
+  assert.deepEqual([r.code, r.data.auth.status, r.data.problems[0].cause], [EXIT.AUTH, 'valid', 'feature_denied']);
+  assert.deepEqual(r.data.permissions, { pages_read: 'ok', search: 'ok', databases_read: 'forbidden' });
+  r = await doctor(server('token'), ['--token', token]);
+  assert.deepEqual([r.code, r.data.ok], [EXIT.OK, true]);
+  const timeout = async () => { const e = new Error('timeout'); e.name = 'TimeoutError'; throw e; };
+  r = await doctor(timeout, ['--token', token]);
+  assert.deepEqual([r.code, r.data.network.ok, r.data.problems[0].cause], [EXIT.NETWORK, false, 'network']);
+  assert.ok(!r.text.includes(token));
+});
+
+test('page create: 본문 저장이 실패하면 만든 페이지 ID와 단계를 알려 준다 (#1)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-'));
+  const env = { MYN_SESSION: path.join(dir, 's.json'), MYN_CREDENTIALS: path.join(dir, 'c.json') };
+  const fetchImpl = async (url) => (new URL(url).pathname === '/api/pages'
+    ? Response.json({ id: ID })
+    : Response.json({ error: 'markdown too large' }, { status: 413 }));
+  const out = sink();
+  const code = await run(['page', 'create', '제목', '--markdown', '# 본문', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl });
+  assert.equal(code, EXIT.BAD_REQUEST);
+  const e = JSON.parse(out.text).error;
+  assert.deepEqual([e.page_id, e.stage], [ID, 'markdown']);
+  assert.match(e.hint, /page append/);
+  // 페이지는 만들어졌으니 되돌리기 기록에는 남는다 (session undo로 지울 수 있게)
+  assert.equal(JSON.parse(fs.readFileSync(env.MYN_SESSION, 'utf8')).history[0].ids[0], ID);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
