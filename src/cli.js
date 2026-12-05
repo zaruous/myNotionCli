@@ -15,11 +15,7 @@ import history from './commands/history.js';
 import auth from './commands/auth.js';
 import plugin from './commands/plugin.js';
 import { Credentials, credentialsPath } from './core/credentials.js';
-import { checkForUpdate } from './core/update.js';
-import { fileURLToPath } from 'node:url';
 
-/** CLI 설치 폴더 (업데이트 방법 안내용: 플러그인 폴더인지, git 저장소인지) */
-const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 export const VERSION = '0.2.0';
 // 명령 이름은 서버 MCP 도구 이름 (CLI 전용 명령도 같은 snake_case). 옵션은 서버 필드 > MCP 매개변수 > 예전 CLI 순으로 이름을 맞춘다
@@ -301,29 +297,12 @@ export async function repl(globalArgv, { env = process.env } = {}) {
   return EXIT.OK;
 }
 
-/**
- * 새 버전 알림 (src/core/update.js): 명령과 동시에 확인하고, 끝난 뒤 최대 waitMs만 기다려 있으면 stderr에 한 줄.
- * 결과·종료 코드는 건드리지 않는다. 플러그인 hook(plugin_sync)은 아무것도 출력하지 않아야 하므로 뺀다
- */
-async function withUpdateNotice(argv, work, { env = process.env, stderr = process.stderr, waitMs = 1500 } = {}) {
-  const skip = argv.includes('plugin_sync');
-  const checking = skip ? null : checkForUpdate({ current: VERSION, env, root: PACKAGE_ROOT }).catch(() => null);
-  const code = await work();
-  if (checking) {
-    let timer;
-    const notice = await Promise.race([checking, new Promise((r) => { timer = setTimeout(() => r(null), waitMs); })]);
-    clearTimeout(timer);
-    if (notice) stderr.write(`${notice}\n`);
-  }
-  return code;
-}
-
 export async function main(argv) {
   const f = findCommand(argv);
   const asksHelp = argv.some((a) => ['-h', '--help', '--version'].includes(a));
   if (!f.cmd && !f.words.length && !asksHelp && process.stdin.isTTY && process.stdout.isTTY) {
-    // 대화형은 시작할 때 한 번만 알린다
-    return withUpdateNotice(argv, () => Promise.resolve(EXIT.OK)).then(() => repl(argv));
+    return repl(argv);
   }
-  return withUpdateNotice(argv, () => run(argv));
+  // 새 버전 확인은 일반 명령에서 하지 않는다 (세션 시작 hook plugin_sync에서만, src/core/update.js)
+  return run(argv);
 }
