@@ -12,7 +12,7 @@ npm run test:e2e     # E2E만
 
 | 대상 | 확인하는 것 |
 |---|---|
-| `richtext` | 평문↔리치 텍스트 변환, 블록 요약(`checked`, `alive`) |
+| `richtext` | 평문↔리치 텍스트 변환, 블록 요약(`checked`, `alive`, `table_row` 칸, `image`/`bookmark`/`code`) |
 | `SseParser` | 조각난 입력, CRLF, 주석(keep-alive), 여러 줄 `data` |
 | `fromHttp` | HTTP 상태별 종료 코드, 409의 `latest` |
 | `resolveServer`·`resolveToken` | 우선순위(옵션 > 환경 변수 > 기본 운영 서버), 잘못된 주소 거부 |
@@ -25,7 +25,7 @@ npm run test:e2e     # E2E만
 | `Output` | `--json` 성공·실패 봉투 |
 | `findCommand`·`bindArgs` | 전역 옵션 값 건너뛰기, 필수·가변 인자, 남는 인자 |
 | `splitLine` | REPL 따옴표·이스케이프 |
-| `run` | 사용법 오류(2), 가짜 서버의 409 → 종료 코드 5와 최신 내용, 실패한 작업은 기록하지 않음 |
+| `run` | 사용법 오류(2: 잘못된 `--count`·`--wait`·빈 `db set` 포함), 가짜 서버의 409 → 종료 코드 5와 최신 내용, `db set --title/--set/--force` 및 `undo` 기준 값 전송, 실패한 작업 미기록 |
 
 ## E2E 테스트 (`e2e.test.js`)
 
@@ -47,22 +47,23 @@ npm run test:e2e     # E2E만
 | `search` | 만든 페이지가 검색되는지 |
 | `changes since` | 다른 탭(`X-Tab-Id: browser-tab`)의 PATCH는 보이는지 |
 | `changes watch --count 1 --wait 10` | 외부 편집 한 건을 받고 요약 줄로 끝나는지 |
+| 표·이미지 요약 및 `changes --page .` | `table_row`·`image` 요약, 중첩 표 행 편집 감지 및 다른 페이지 제외 (`since`·`watch`) |
+| 데이터베이스 (`db`) | `db list`·`add-row`·`set --title --set`·`show`, `session undo` 복원, 외부 편집 시 `base_properties` 409 충돌 |
 | `upload` | `/uploads/…` 주소, `absolute_url`, Markdown 조각 |
 | 없는 ID | 종료 코드 3 |
 | `login` / `whoami` / `logout` | 잘못된 모양은 종료 2, 저장·출처 표시·지우기 (로컬 모드라 서버 검사는 통과) |
 | `page delete` + `undo` | 페이지가 되살아나는지 |
 
-## 최근 결과 (2026-11-29, Windows 11, Node 26.13)
+## 최근 결과 (2026-12-05, Windows, Node)
 
 ```
-ℹ tests 27
-ℹ pass 27
+ℹ tests 30
+ℹ pass 30
 ℹ fail 0
 ```
 
 ## 다루지 않는 것
 
-- 데이터베이스 행 추가·값 바꾸기는 E2E에 없습니다. 테스트 DB에 데이터베이스를 만드는 API가 없어서입니다. 값 변환은 단위 테스트로 확인합니다.
 - 토큰 권한(403)은 서버의 `cargo test`(`token_paths_follow_enabled_categories`)에서 확인합니다.
 
 ## 플러그인 설치 확인 (수동, 2026-11-29)

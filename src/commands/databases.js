@@ -59,7 +59,7 @@ function propsFrom(schema, list) {
   const out = {};
   for (const [name, value] of pairs(list)) {
     const [id, prop] = findProp(schema, name);
-    if (id === 'title') throw usage('제목은 --title로 줍니다');
+    if (id === 'title' || prop.type === 'title') throw usage('제목은 --title로 줍니다');
     out[id] = encodeValue(prop, value);
   }
   return out;
@@ -123,19 +123,39 @@ export default [
   {
     path: ['db', 'set'],
     args: [{ name: 'row' }],
-    options: { set: { type: 'string', multiple: true } },
-    usage: 'db set <행> --set <속성>=<값> [--set …]   (값을 비우면 지움)',
-    summary: '행의 속성 값 바꾸기',
+    options: { title: { type: 'string' }, set: { type: 'string', multiple: true }, force: { type: 'boolean' } },
+    usage: 'db set <행> [--title <새 제목>] [--set <속성>=<값> …] [--force]   (값을 비우면 지움)',
+    summary: '행의 제목·속성 값 바꾸기 (그사이 바뀌었으면 409, --force면 덮어씀)',
     run: async (ctx, { args, opts }) => {
       const id = needId(args.row, '행 ID');
+      if (opts.title === undefined && !opts.set?.length) throw usage('바꿀 값이 없습니다', '--title <새 제목> 또는 --set <속성>=<값>');
       const d = await readNode(ctx, id);
       if (!d.collection) throw usage('데이터베이스 행이 아닙니다', 'db show로 행 ID를 확인하세요');
       const properties = propsFrom(schemaOf(d.collection), opts.set);
-      if (!Object.keys(properties).length) throw usage('바꿀 값이 없습니다', '--set <속성>=<값>');
-      const before = Object.fromEntries(Object.keys(properties).map((k) => [k, d.page.properties?.[k] ?? null]));
-      await ctx.client.patch(`/api/blocks/${id}`, { properties });
-      record(ctx, { op: 'props', id, before, label: `값 바꾸기: ${titleOf(d.page)}` });
-      ctx.out.ok({ id, changed: Object.keys(properties).length }, (x) => `${x.changed}개 값을 바꿨습니다`);
+      const keys = Object.keys(properties);
+      const hasTitle = opts.title !== undefined;
+      const before = Object.fromEntries(keys.map((k) => [k, d.page.properties?.[k] ?? null]));
+      const beforeTitle = d.page.properties?.title || [];
+      const body = {};
+      if (hasTitle) {
+        body.title = toRich(opts.title);
+        if (!opts.force) body.base_title = beforeTitle;
+      }
+      if (keys.length) {
+        body.properties = properties;
+        if (!opts.force) body.base_properties = before;
+      }
+      await ctx.client.patch(`/api/blocks/${id}`, body);
+      record(ctx, {
+        op: 'props',
+        id,
+        before,
+        after: properties,
+        ...(hasTitle ? { before_title: beforeTitle, after_title: body.title } : {}),
+        label: `값 바꾸기: ${hasTitle ? opts.title : titleOf(d.page)}`,
+      });
+      const changed = keys.length + (hasTitle ? 1 : 0);
+      ctx.out.ok({ id, changed, ...(hasTitle ? { title: opts.title } : {}) }, (x) => `${x.changed}개 값을 바꿨습니다`);
     },
   },
 ];

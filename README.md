@@ -156,7 +156,7 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 | 데이터베이스 | `db list` | `databases_read` |
 | 데이터베이스 | `db show <DB>` | `databases_read` |
 | 데이터베이스 | `db add-row <DB> --title --set 이름=값` | `pages_write` |
-| 데이터베이스 | `db set <행> --set 이름=값` | `pages_write` |
+| 데이터베이스 | `db set <행> [--title] [--set 이름=값] [--force]` | `pages_write` |
 | 댓글 | `comment list` | `comments_read` |
 | 댓글 | `comment add` | `comments_write` |
 | 댓글 | `comment reply` | `comments_write` |
@@ -180,7 +180,7 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 
 ## 덮어쓰기 방지
 
-`block set-text`와 `page rename`은 서버에 기준 글(`base_title`)을 함께 보냅니다.
+`block set-text`, `page rename`, `db set`은 서버에 기준 값(`base_title`·`base_properties`)을 함께 보냅니다.
 CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부하고, CLI는 종료 코드 5로 끝냅니다.
 이때 `--json`의 `error.latest`에 최신 내용이 담깁니다.
 

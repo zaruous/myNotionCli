@@ -40,7 +40,7 @@ CLI가 부르는 서버 API와, 그 API의 동작 규칙을 정리했습니다. 
 | `db list` | `GET /api/databases` | |
 | `db show` | `GET /api/databases/:id` | `{database, rows}` |
 | `db add-row` | `POST /api/pages/:db/blocks` | `{type:"page", title, properties}` |
-| `db set` | `PATCH /api/blocks/:row` | `{properties}`. 선택지 이름은 ID로 바꿔 보냄 |
+| `db set` | `PATCH /api/blocks/:row` | `{title?, properties?, base_title?, base_properties?}` |
 | `comment list` | `GET /api/pages/:id/discussions` | |
 | `comment add` | `POST /api/pages/:id/discussions` | `{text, block_id?}` |
 | `comment reply` | `POST /api/discussions/:id/comments` | |
