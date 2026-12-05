@@ -98,12 +98,24 @@ export class Client {
     const text = (r?.result?.content || []).map((c) => c?.text ?? '').join('');
     if (r?.result?.isError) {
       const denied = /접근을 허용하지 않았습니다/.test(text);
-      throw new CliError(denied ? 'forbidden' : 'bad_request', text || `MCP ${name} 실패`, {
-        exit: denied ? EXIT.AUTH : EXIT.BAD_REQUEST,
+      // batch_edit 등은 오류도 {message, results} JSON 글로 준다: 메시지와 항목별 결과를 살린다
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch { /* 평문 오류 */ }
+      const message = (parsed && typeof parsed.message === 'string' && parsed.message) || text || `MCP ${name} 실패`;
+      const { message: _m, ...rest } = parsed && typeof parsed === 'object' ? parsed : {};
+      throw new CliError(denied ? 'forbidden' : /찾을 수 없|없습니다: [0-9a-f-]{36}|not found/i.test(message) ? 'not_found' : 'bad_request', message, {
+        exit: denied ? EXIT.AUTH : /찾을 수 없|not found/i.test(message) ? EXIT.NOT_FOUND : EXIT.BAD_REQUEST,
         hint: denied ? '설정 → 권한 · 외부 접근 탭에서 이 기능 묶음을 허용하세요' : undefined,
+        details: Object.keys(rest).length ? rest : undefined,
       });
     }
     return text;
+  }
+
+  /** MCP 도구 결과를 JSON으로 (JSON이 아니면 글 그대로) */
+  async mcpJson(name, args = {}) {
+    const text = await this.mcp(name, args);
+    try { return JSON.parse(text); } catch { return text; }
   }
 
   get(path) { return this.request('GET', path); }

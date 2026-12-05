@@ -55,9 +55,17 @@ export function decodeValue(prop, raw) {
   return v;
 }
 
-function propsFrom(schema, list) {
+/** --values(JSON 객체, MCP values와 같은 모양: 속성 이름·ID → 값, null이면 비움)와 --set 이름=값 → 저장 모양 */
+function propsFrom(schema, list, valuesJson) {
+  const entries = pairs(list);
+  if (valuesJson !== undefined) {
+    let v;
+    try { v = JSON.parse(valuesJson); } catch (e) { throw usage(`--values가 JSON이 아닙니다: ${e.message}`); }
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw usage('--values는 {"속성": 값} 모양의 JSON 객체입니다');
+    for (const [k, val] of Object.entries(v)) entries.push([k, val === null ? '' : Array.isArray(val) ? val.join(',') : String(val)]);
+  }
   const out = {};
-  for (const [name, value] of pairs(list)) {
+  for (const [name, value] of entries) {
     const [id, prop] = findProp(schema, name);
     if (id === 'title' || prop.type === 'title') throw usage('제목은 --title로 줍니다');
     out[id] = encodeValue(prop, value);
@@ -67,7 +75,8 @@ function propsFrom(schema, list) {
 
 export default [
   {
-    path: ['db', 'list'],
+    path: ['list_databases'],
+    mcp: 'list_databases',
     summary: '데이터베이스 목록',
     run: async (ctx) => {
       const list = await ctx.client.get('/api/databases');
@@ -79,12 +88,13 @@ export default [
     },
   },
   {
-    path: ['db', 'show'],
-    args: [{ name: 'db' }],
-    usage: 'db show <데이터베이스>',
+    path: ['read_database'],
+    mcp: 'read_database',
+    args: [{ name: 'database_id' }],
+    usage: 'read_database <database_id>',
     summary: '속성(열)과 행. 값은 사람이 읽는 형태로 (선택지는 이름)',
     run: async (ctx, { args }) => {
-      const id = needId(args.db, '데이터베이스 ID');
+      const id = needId(args.database_id, 'database_id');
       const { database, rows } = await ctx.client.get(`/api/databases/${id}`);
       const schema = schemaOf(database);
       const columns = Object.entries(schema).map(([key, p]) => ({ id: key, name: p.name, type: p.type }));
@@ -105,33 +115,35 @@ export default [
     },
   },
   {
-    path: ['db', 'add-row'],
-    args: [{ name: 'db' }],
-    options: { title: { type: 'string' }, set: { type: 'string', multiple: true } },
-    usage: 'db add-row <데이터베이스> --title <제목> [--set <속성>=<값> …]',
-    summary: '행 추가 (선택지는 이름으로, 체크박스는 true/false)',
+    path: ['add_database_row'],
+    mcp: 'add_database_row',
+    args: [{ name: 'database_id' }],
+    options: { title: { type: 'string' }, values: { type: 'string' }, set: { type: 'string', multiple: true } },
+    usage: 'add_database_row <database_id> --title <제목> [--values <JSON 객체>] [--set <속성>=<값> …]',
+    summary: '행 추가 (선택지는 이름으로, 체크박스는 true/false). --values는 MCP values와 같은 JSON, --set은 CLI용 한 줄 쓰기',
     run: async (ctx, { args, opts }) => {
-      const id = needId(args.db, '데이터베이스 ID');
+      const id = needId(args.database_id, 'database_id');
       if (!opts.title) throw usage('--title이 필요합니다');
       const { database } = await ctx.client.get(`/api/databases/${id}`);
-      const properties = propsFrom(schemaOf(database), opts.set);
+      const properties = propsFrom(schemaOf(database), opts.set, opts.values);
       const row = await ctx.client.post(`/api/pages/${id}/blocks`, { type: 'page', title: toRich(opts.title), properties });
       record(ctx, { op: 'create', ids: [row.id], label: `행 추가: ${opts.title}` });
       ctx.out.ok({ id: row.id, title: opts.title }, (x) => `행을 넣었습니다: ${x.title} (${x.id})`);
     },
   },
   {
-    path: ['db', 'set'],
-    args: [{ name: 'row' }],
-    options: { title: { type: 'string' }, set: { type: 'string', multiple: true }, force: { type: 'boolean' } },
-    usage: 'db set <행> [--title <새 제목>] [--set <속성>=<값> …] [--force]   (값을 비우면 지움)',
+    path: ['update_database_row'],
+    mcp: 'update_database_row',
+    args: [{ name: 'row_id' }],
+    options: { title: { type: 'string' }, values: { type: 'string' }, set: { type: 'string', multiple: true }, force: { type: 'boolean' } },
+    usage: 'update_database_row <row_id> [--title <새 제목>] [--values <JSON 객체>] [--set <속성>=<값> …] [--force]   (값을 null·빈 글로 주면 지움)',
     summary: '행의 제목·속성 값 바꾸기 (그사이 바뀌었으면 409, --force면 덮어씀)',
     run: async (ctx, { args, opts }) => {
-      const id = needId(args.row, '행 ID');
-      if (opts.title === undefined && !opts.set?.length) throw usage('바꿀 값이 없습니다', '--title <새 제목> 또는 --set <속성>=<값>');
+      const id = needId(args.row_id, 'row_id');
+      if (opts.title === undefined && !opts.set?.length && opts.values === undefined) throw usage('바꿀 값이 없습니다', '--title <새 제목>, --values <JSON> 또는 --set <속성>=<값>');
       const d = await readNode(ctx, id);
-      if (!d.collection) throw usage('데이터베이스 행이 아닙니다', 'db show로 행 ID를 확인하세요');
-      const properties = propsFrom(schemaOf(d.collection), opts.set);
+      if (!d.collection) throw usage('데이터베이스 행이 아닙니다', 'read_database로 row_id를 확인하세요');
+      const properties = propsFrom(schemaOf(d.collection), opts.set, opts.values);
       const keys = Object.keys(properties);
       const hasTitle = opts.title !== undefined;
       const before = Object.fromEntries(keys.map((k) => [k, d.page.properties?.[k] ?? null]));

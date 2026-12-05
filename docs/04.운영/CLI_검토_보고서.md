@@ -1,5 +1,7 @@
 # `my_notion_cli` 기능·파라미터 목록 및 검토 보고서
 
+> **기록 문서 (v0.1.4 기준).** v0.2.0에서 명령 이름이 서버 MCP 도구 이름으로 바뀌어 이 문서의 명령 이름(`page show` 등)은 지금과 다릅니다. 지금 명령은 [CLI_기능_및_파라미터_목록.md](CLI_기능_및_파라미터_목록.md) §2를 보세요.
+
 대상 버전: `cli-anything-mynotions` **v0.1.4** ([`src/cli.js`](../../src/cli.js#L18))  
 메인 서버: `my_notions` (`src/server.rs`, `src/mcp.rs`, `src/llms.txt`)
 

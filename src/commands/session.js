@@ -32,6 +32,12 @@ export async function undoOne(ctx, op) {
     case 'move':
       await c.post(`/api/pages/${op.id}/move`, { parent_id: op.before });
       return '원래 자리로 옮겼습니다';
+    case 'move_block': {
+      // 원래 앞 블록 뒤로, 앞 블록이 없었으면 원래 부모의 맨 앞으로
+      const a = op.after ? { block_id: op.id, after_id: op.after } : { block_id: op.id, parent_id: op.parent, position: 'start' };
+      await c.mcp('move_block', a);
+      return '블록을 원래 자리로 옮겼습니다';
+    }
     case 'props': {
       const patch = {};
       if (op.before && Object.keys(op.before).length) {
@@ -61,8 +67,8 @@ export async function undoOne(ctx, op) {
 
 export default [
   {
-    path: ['session', 'status'],
-    summary: '세션 상태 (서버, 현재 페이지, 탭 ID, 변경 번호, 기록 수)',
+    path: ['session_status'],
+    summary: '(CLI 전용) 세션 상태 (서버, 현재 페이지, 탭 ID, 변경 번호, 기록 수)',
     run: async (ctx) => {
       const d = ctx.session.data;
       const data = {
@@ -78,10 +84,10 @@ export default [
     },
   },
   {
-    path: ['session', 'history'],
+    path: ['session_history'],
     options: { limit: { type: 'string' } },
-    usage: 'session history [--limit N]',
-    summary: '되돌릴 수 있는 작업 기록 (최근이 위)',
+    usage: 'session_history [--limit N]',
+    summary: '(CLI 전용) 되돌릴 수 있는 작업 기록 (최근이 위)',
     run: async (ctx, { opts }) => {
       const n = intOpt(opts.limit, 'limit', { min: 1, def: 20 });
       const list = ctx.session.data.history.slice(-n).reverse();
@@ -93,10 +99,10 @@ export default [
     },
   },
   {
-    path: ['session', 'undo'],
+    path: ['session_undo'],
     options: { steps: { type: 'string' } },
-    usage: 'session undo [--steps N]',
-    summary: '이 서버에서 한 마지막 작업을 되돌린다 (글은 그사이 바뀌었으면 409로 멈춤)',
+    usage: 'session_undo [--steps N]',
+    summary: '(CLI 전용) 이 서버에서 한 마지막 작업을 되돌린다 (글은 그사이 바뀌었으면 409로 멈춤)',
     run: async (ctx, { opts }) => {
       const steps = intOpt(opts.steps, 'steps', { min: 1, max: 50, def: 1 });
       const hist = ctx.session.data.history;
@@ -117,10 +123,10 @@ export default [
     },
   },
   {
-    path: ['session', 'clear'],
+    path: ['session_clear'],
     options: { yes: { type: 'boolean' } },
-    usage: 'session clear --yes',
-    summary: '되돌리기 기록과 현재 페이지를 지운다 (탭 ID는 그대로)',
+    usage: 'session_clear --yes',
+    summary: '(CLI 전용) 되돌리기 기록과 현재 페이지를 지운다 (탭 ID는 그대로)',
     run: async (ctx, { opts }) => {
       if (!opts.yes) throw usage('기록을 지우려면 --yes를 붙이세요');
       ctx.session.data.history = [];

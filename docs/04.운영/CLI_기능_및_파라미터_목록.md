@@ -1,5 +1,7 @@
 # `mynotions` CLI 기능 · 파라미터 목록 및 검토
 
+> **v0.2.0에서 명령 이름이 서버 MCP 도구 이름으로 바뀌었습니다.** §2 표가 지금 명령입니다. §0·§3은 0.1.x 시점의 검토 기록이라 예전 이름(`page show` 등)이 남아 있습니다. 예전 이름 ↔ 새 이름은 `src/cli.js`의 `RENAMED`에 있고, CLI도 예전 이름을 쓰면 새 이름을 알려 줍니다.
+
 - **기준 버전:** `cli-anything-mynotions` `v0.1.4` (`src/cli.js`)
 - **대상 서버:** `my_notions` (`REST API` + `SSE` + `POST /mcp`)
 - **작성일:** 2026-12-05
@@ -69,92 +71,100 @@
 
 ---
 
-## 2. 전체 명령어 및 파라미터 명세 (8개 묶음, 40개 명령)
+## 2. 전체 명령어 및 파라미터 명세
 
-- **페이지 인자 규칙:** `page use <ID>`로 현재 페이지를 지정해 두면, `<page|.>` 표기 인자에 `.`을 넘길 수 있고 `[<page|.>]` 표기 인자는 아예 생략할 수 있습니다.
+**이름 규칙 (0.2.0):** 명령 이름 = 서버 MCP 도구 이름. 옵션 이름은 서버(REST) 필드 > MCP 매개변수 > 예전 CLI 순으로 정하고 `_`를 `-`로 씁니다. MCP boolean은 값(`--checked false`)으로 받습니다. 대상 ID 하나는 위치 인자이고, `page_id`는 `.`(현재 페이지)를 받습니다 (`delete_block`은 실수를 막으려고 받지 않음).
 
-### 2.1 인증 · 플러그인 (`src/commands/auth.js`, `src/commands/plugin.js`)
+<!-- 이 절은 src/cli.js의 COMMANDS에서 만든 표입니다 (v0.2.0). 명령을 바꾸면 다시 만드세요 -->
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+총 47개 명령 (`plugin_sync` 제외). 서버 MCP 도구 33개는 모두 같은 이름의 명령이 있습니다.
+
+### 시작
+
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `login` | 없음 | `--with-token` (boolean, stdin에서 읽기)<br>`--no-browser` (boolean, 브라우저 열기 생략)<br>`--no-verify` (boolean, 서버 검증 생략)<br>*(전역 `--token` 함께 사용 가능)* | `GET /api/changes` | - | X | 토큰 형식(`mnt_`/`mntt_`)과 서버 유효성 확인 후 서버별로 `credentials.json`에 저장 (401 거부, 403은 경고 후 저장) |
-| `logout` | 없음 | 없음 | 로컬 전용 | - | X | 현재 대상 서버의 저장된 토큰을 `credentials.json`에서 삭제 |
-| `whoami` | 없음 | 없음 | `GET /getStatus`<br>`GET /api/changes` | - | X | 서버 인증 모드, 마스킹된 토큰, 토큰 출처(`--token`/`MYN_TOKEN`/파일/`MY_NOTIONS_TOKEN`), 유효 여부 확인 |
-| `doctor` | 없음 | 없음 | `GET /getStatus`<br>`GET /api/pages/tree`·`/api/search`·`/api/databases` | - | X | 연결 진단: 인증 정보 없음·네트워크·401·403(전부면 원인 미확정, 일부면 기능 묶음)을 `problems[].cause`로 구분. 토큰 값 미출력. 문제 있으면 종료 코드 7·4 (#1) |
-| `plugin sync` | 없음 | 없음 | 로컬 전용 | - | X | Claude 플러그인 환경 변수를 `credentials.json`에 동기화 (`SessionStart` hook용, 기본 무출력) |
+| `login` | CLI 전용 | - | `--with-token` (플래그)<br>`--no-browser` (플래그)<br>`--no-verify` (플래그) | - | X | 개인 토큰을 확인해 이 서버용으로 저장 (이후 --token·MYN_TOKEN 없이 동작) |
+| `logout` | CLI 전용 | - | - | - | X | 이 서버용으로 저장한 토큰을 지운다 (서버의 토큰 폐기는 웹 화면에서) |
+| `whoami` | CLI 전용 | - | - | - | X | 지금 쓰는 인증 (서버, 토큰 출처, 유효한지) |
+| `doctor` | CLI 전용 | - | - | - | X | 연결 진단: 인증 정보 유무, 네트워크, 토큰 인증(401)·권한(403)을 나눠 알려 준다 (토큰 값은 출력하지 않음). 문제가 있으면 종료 코드 7(네트워크)·4(인증·권한) — 읽기 권한(pages_read·search·databases_read)만 확인합니다. 쓰기 권한은 바꾸지 않고는 확인할 수 없어 보지 않습니다 |
+| `info` | CLI 전용 | - | - | - | X | 서버 상태와 연결 정보 (먼저 실행해 연결·인증을 확인) |
 
-### 2.2 서버 상태 · 검색 (`src/commands/pages.js`)
+### 찾기·읽기
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `info` | 없음 | 없음 | `GET /getStatus` | - | X | 서버 상태, 인증 방식, 저장소 종류, 토큰 보유 여부, 현재 페이지, 세션 파일 경로 조회 |
-| `search` | `[<query>]` (조건이 없으면 필수) | `--limit <1-100>` (기본 `30`)<br>`--parent <page\|.>`<br>`--kind page\|folder\|group\|row`<br>`--edited-after <시각>`<br>`--edited-before <시각>`<br>`--offset <N>` | `GET /api/search?q=&limit=&parent_id=&kind=&edited_after=&edited_before=&offset=` | `search` | X | 제목·본문 통합 검색. 조건이 없으면 예전 배열, 조건이 있으면 서버가 거른 뒤 `{hits,total,offset,has_more,next_offset}` (MCP `search_pages`와 같음) |
+| `search_pages` | `search_pages` | `<query>` (생략 가능) | `--limit` (값)<br>`--parent-id` (값)<br>`--kind` (값)<br>`--edited-after` (값)<br>`--edited-before` (값)<br>`--offset` (값) | `search` | X | 제목·본문 검색. 조건을 주면 서버가 거른 뒤 나눠 준다 ({hits,total,offset,has_more,next_offset}) — 시각: YYYY-MM-DD(서버 시간대의 그날 0시), RFC 3339 또는 밀리초. 조건만 주고 검색어를 비우면 조건에 맞는 페이지를 최근 수정 순으로 |
+| `list_pages` | `list_pages` | - | `--parent-id` (값)<br>`--limit` (값)<br>`--offset` (값) | `pages_read` | X | 페이지 트리 (사이드바 순서, 데이터베이스 행 제외). --parent-id면 그 아래만, --offset이면 {pages,total,offset,has_more,next_offset} |
+| `read_page` | `read_page` | `<page_id>` (생략 가능) | `--heading` (값)<br>`--from-block` (값)<br>`--to-block` (값) | `pages_read` | X | 페이지 본문을 Markdown으로. --heading·--from-block·--to-block이면 그 구역만 ({page_id, markdown, blocks, range}) — --heading: 그 글이 들어간 첫 제목부터 같은 수준 이하의 다음 제목 앞까지. 없으면 제목 목록을 오류로 알려 준다. 블록 ID·종류 목록은 list_blocks |
+| `list_blocks` | `list_blocks` | `<page_id>` (생략 가능) | `--format` (값)<br>`--offset` (값)<br>`--limit` (값) | `pages_read` | X | 페이지의 블록 ID·종류·글 (고치기 전에 block_id를 찾는다). --format markdown이면 블록마다 서식이 남은 Markdown도 — 응답 모양은 MCP list_blocks와 같다 ({page_id, title, blocks, total?, offset?, has_more?, next_offset?}). 블록 항목에는 MCP보다 많이 담는다 (할 일 checked, 이미지 source·caption, 북마크 url, 코드 language) |
+| `get_blocks` | `get_blocks` | `<block_ids…>` | `--format` (값) | `pages_read` | X | 블록 여러 개 읽기 (최대 200개, 지워진 블록은 alive: false). 응답은 MCP get_blocks와 같은 {blocks} |
+| `get_backlinks` | `get_backlinks` | `<page_id>` (생략 가능) | - | `pages_read` | X | 이 페이지를 링크·멘션한 페이지 |
 
-### 2.3 페이지 (`src/commands/pages.js`)
+### 페이지·블록 쓰기
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `page list` | 없음 | 없음 | `GET /api/pages/tree` | `pages_read` | X | 사이드바 순서의 전체 페이지 트리(`id`, `title`, `parent`, `kind`, `favorite`) 조회 |
-| `page show` | `[<page\|.>]` (생략 가능) | `--blocks` (boolean, 블록 목록으로 보기)<br>`--heading <제목 일부>` 또는 `--from <block>` `--to <block>` (구역만) | 기본: `GET /api/pages/:id/markdown`<br>`--blocks`: `GET /api/pages/:id?blocks=false`<br>구역: `POST /mcp` `read_page` | `pages_read` | X | 페이지 본문 Markdown 또는 블록 요약 목록. 구역 읽기는 서버 MCP `read_page`와 같은 결과 (없는 제목이면 제목 목록을 오류로) |
-| `page use` | `[<page>]` (`--clear` 없을 때 필수, `.` 미지원) | `--clear` (boolean, 현재 페이지 해제) | `GET /api/pages/:id?blocks=false` | `pages_read` | X | 페이지 존재 확인 후 세션의 `currentPage`로 저장 (또는 해제) |
-| `page create` | `<title>` (필수) | `--parent <page\|.>` (string)<br>`--markdown <글>` (string)<br>`--file <경로\|->` (string, `-`는 stdin)<br>`--use` (boolean, 생성 후 현재 페이지로 지정) | `POST /api/pages`<br>(본문 있을 때 `POST /api/pages/:id/markdown`) | `pages_write` | O (`create`) | 새 페이지 생성 및 선택적 Markdown 본문 블록 추가. 본문 저장만 실패하면 오류에 `page_id`·`stage: "markdown"`을 넣어 이어서 넣게 한다 (#1) |
-| `page append` | `[<page\|.>]` (생략 가능) | `--markdown <글>` (string)<br>`--file <경로\|->` (string)<br>*(둘 중 하나 필수)*<br>`--after <block>` / `--before <block>` (string, 기준 블록 ID, 둘 중 하나) | `POST /api/pages/:id/markdown` (`after_id`·`before_id`) | `pages_write` | O (`create`) | 페이지 맨 끝 또는 특정 블록 바로 뒤·앞에 Markdown을 블록들로 변환해 추가 |
-| `page rename` | `<page\|.>` (필수)<br>`<title>` (필수) | `--force` (boolean, 충돌 검사 생략) | `GET /api/pages/:id?blocks=false`<br>`PATCH /api/blocks/:id` | `pages_write` | O (`set_text`) | 페이지 제목 변경 (기본은 직전 `base_title`과 비교해 동시 수정 시 409) |
-| `page move` | `<page\|.>` (필수) | `--parent <page>` (string)<br>`--root` (boolean)<br>*(둘 중 하나 필수)* | `GET /api/pages/:id?blocks=false`<br>`POST /api/pages/:id/move` | `pages_delete` | O (`move`) | 페이지를 다른 상위 페이지/폴더 아래 또는 최상위로 이동 |
-| `page delete` | `<page>` (필수, `.` 미지원: 도움말 `note`에 안내, `.`이면 전용 오류) | 없음 | `DELETE /api/blocks/:id` | `pages_delete` | O (`delete`) | 페이지를 휴지통으로 이동 (현재 페이지였다면 `currentPage` 해제) |
-| `page backlinks` | `[<page\|.>]` (생략 가능) | 없음 | `GET /api/pages/:id/backlinks` | `pages_read` | X | 해당 페이지를 링크·멘션한 페이지 목록 조회 |
+| `use_page` | CLI 전용 | `<page_id>` (생략 가능) | `--clear` (플래그) | `pages_read` | X | (CLI 전용) 현재 페이지로 정한다. 이후 page_id 인자를 생략하거나 "."로 |
+| `create_page` | `create_page` | `<title>` | `--parent-id` (값)<br>`--markdown` (값)<br>`--file` (값)<br>`--use` (플래그) | `pages_write` | O (`create`) | 새 페이지. --markdown·--file로 본문을 함께 넣고(CLI 추가 기능), --use면 현재 페이지로 |
+| `append_markdown` | `append_markdown` | `<page_id>` (생략 가능) | `--markdown` (값)<br>`--file` (값) | `pages_write` | O (`create`) | 페이지 끝에 Markdown을 블록으로 붙인다 |
+| `insert_markdown` | `insert_markdown` | `<page_id>` (생략 가능) | `--markdown` (값)<br>`--file` (값)<br>`--after-id` (값)<br>`--before-id` (값) | `pages_write` | O (`create`) | 블록 바로 뒤(--after-id)나 앞(--before-id)에 Markdown을 블록으로 넣는다 (둘 다 없으면 맨 끝) |
+| `add_block` | CLI 전용 | `<parent_id>` | `--text` (값)<br>`--type` (값)<br>`--after-id` (값)<br>`--before-id` (값) | `pages_write` | O (`create`) | (CLI 전용) 블록 하나 넣기. 여러 줄·서식은 append_markdown·insert_markdown이 편하다 |
+| `update_block_text` | `update_block_text` | `<block_id>` | `--text` (값)<br>`--expect` (값)<br>`--markdown` (값)<br>`--force` (플래그) | `pages_write` | O (`set_text`) | 블록 글(페이지면 제목) 전체 바꾸기. 읽은 뒤 사용자가 고쳤으면 409로 거부 (덮어쓰기 방지). 일부만 고칠 때는 replace_in_block — --markdown true면 --text를 인라인 Markdown(**굵게**, [링크](주소) 등)으로. 아니면 평문이라 기존 서식이 지워진다 |
+| `replace_in_block` | `replace_in_block` | `<block_id>` | `--before-text` (값)<br>`--replace-text` (값)<br>`--replace-markdown` (값)<br>`--force` (플래그) | `pages_write` | O (`set_text`) | 블록 글의 한 곳만 바꾼다. 다른 글자의 서식(굵게·링크·코드)은 그대로. 그사이 바뀌었으면 409 — --before-text는 블록 안에 정확히 한 번 있어야 합니다 (여러 곳이면 앞뒤 글을 더 넣어 좁히세요). 멘션(‣)에 걸치면 바꾸지 않습니다. --replace-markdown true면 --replace-text를 인라인 Markdown으로 (아니면 바꾸는 자리의 서식을 이어받음) |
+| `move_block` | `move_block` | `<block_id>` | `--after-id` (값)<br>`--before-id` (값)<br>`--parent-id` (값)<br>`--position` (값) | `pages_write` | O (`move_block`) | 블록을 옮긴다. 블록 ID·댓글·서식·하위 블록이 그대로 남는다 (순서를 바꿀 때 지우고 다시 쓰지 않는다). 페이지는 move_page |
+| `set_block_type` | `set_block_type` | `<block_id>` | `--type` (값) | `pages_write` | O (`set_type`) | 블록 종류 바꾸기 (글·하위 블록은 그대로). session_undo로 되돌릴 수 있다 |
+| `batch_edit` | `batch_edit` | - | `--edits` (값)<br>`--file` (값)<br>`--page-id` (값) | `pages_write (delete 항목은 pages_delete)` | X | 여러 수정을 한 번에 (최대 50개). 먼저 전부 검증하고 하나라도 틀리면 아무것도 바꾸지 않는다. 항목별 결과를 돌려준다 — edits 항목: {op: replace\|update_text\|insert_markdown\|move\|set_type\|check\|delete, …} — MCP batch_edit와 같은 모양. 파일은 배열 또는 {edits:[…]}. session_undo로는 되돌릴 수 없다 (list_page_history·restore_page_history로) |
+| `check_block` | `check_block` | `<block_id>` | `--checked` (값) | `pages_write` | O (`check`) | 할 일 블록 체크 (--checked false면 해제) |
+| `move_page` | `move_page` | `<page_id>` | `--parent-id` (값)<br>`--root` (플래그) | `pages_delete` | O (`move`) | 페이지를 다른 페이지·폴더 아래(또는 최상위)로 옮긴다 — MCP는 parent_id가 없으면 최상위로 옮기지만, CLI는 실수를 막으려고 --root를 따로 받는다 |
+| `delete_block` | `delete_block` | `<block_id>` | - | `pages_delete` | O (`delete`) | 블록·페이지를 휴지통으로 (session_undo·restore_block으로 되살릴 수 있다) — 잘못 지우지 않도록 현재 페이지 "."는 받지 않습니다. ID를 그대로 주세요 |
+| `restore_block` | `restore_block` | `<block_id>` | - | `pages_delete` | X | 휴지통의 블록·페이지를 되살린다 (부모의 맨 끝에). 휴지통의 페이지 ID는 list_trash로 |
 
-### 2.4 블록 (`src/commands/blocks.js`)
+### 데이터베이스
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `block list` | `[<page\|.>]` (생략 가능) | `--offset <N>`<br>`--limit <N>` | `GET /api/pages/:id?blocks=false` | `pages_read` | X | 페이지 내 모든 하위 블록의 `id`, `type`, `text`, `parent_id`, `checked` 조회. 나눠 읽으면 `total`·`has_more`·`next_offset`도 |
-| `block get` | `<ids...>` (가변 필수, 최대 200개) | 없음 | `GET /api/blocks?ids=…` | `pages_read` | X | 지정한 블록 ID들의 현재 내용 및 휴지통 여부(`alive`) 조회 |
-| `block set-text` | `<block>` (필수)<br>`<text>` (필수) | `--expect <읽었던 글>` (string)<br>`--force` (boolean) | `GET /api/pages/:id?blocks=false`<br>`PATCH /api/blocks/:id` | `pages_write` | O (`set_text`) | 블록 텍스트 전체 교체 (`--expect` 지정 시 처음 읽은 글 기준 409 덮어쓰기 방지) |
-| `block replace` | `<block>` (필수)<br>`<find>` (필수)<br>`<text>` (필수) | `--force` (boolean) | `GET /api/pages/:id?blocks=false`<br>`PATCH /api/blocks/:id` | `pages_write` | O (`set_text`) | 블록 글에서 한 곳만 바꾸고 다른 글자의 서식은 유지 (`base_title` 덮어쓰기 방지). 0곳·여러 곳·멘션에 걸침은 사용법 오류 |
-| `block set-type` | `<block>` (필수)<br>`<type>` (필수) | 없음 | `GET /api/pages/:id?blocks=false`<br>`PATCH /api/blocks/:id` (`type`) | `pages_write` | O (`set_type`, 그사이 종류가 바뀌었으면 409) | 블록 종류 바꾸기 (`page`·`collection_view`는 제외) |
-| `block check` | `<block>` (필수) | `--off` (boolean, 체크 해제) | `GET /api/pages/:id?blocks=false`<br>`PATCH /api/blocks/:id` | `pages_write` | O (`check`) | `to_do` 블록 체크 설정(기본) 또는 해제(`--off`) |
-| `block add` | `<parent\|.>` (필수)<br>`<text>` (필수) | `--type <종류>` (string, 기본 `text`)<br>`--after <block>` (string)<br>`--before <block>` (string) | `POST /api/pages/:parent/blocks` | `pages_write` | O (`create`) | 페이지나 부모 블록(토글 등) 아래에 단일 평문 블록 추가 (`--after`가 `--before`보다 우선) |
-| `block delete` | `<block>` (필수) | 없음 | `DELETE /api/blocks/:id` | `pages_delete` | O (`delete`) | 블록을 휴지통으로 이동 |
-| `block restore` | `<block>` (필수) | 없음 | `POST /api/blocks/:id/restore` | `pages_delete` | X | 휴지통의 블록·페이지를 원래 부모의 맨 끝(`position: "end"`)으로 복원 |
+| `list_databases` | `list_databases` | - | - | `databases_read` | X | 데이터베이스 목록 |
+| `read_database` | `read_database` | `<database_id>` | - | `databases_read` | X | 속성(열)과 행. 값은 사람이 읽는 형태로 (선택지는 이름) |
+| `add_database_row` | `add_database_row` | `<database_id>` | `--title` (값)<br>`--values` (값)<br>`--set` (값, 여러 번) | `pages_write` | O (`create`) | 행 추가 (선택지는 이름으로, 체크박스는 true/false). --values는 MCP values와 같은 JSON, --set은 CLI용 한 줄 쓰기 |
+| `update_database_row` | `update_database_row` | `<row_id>` | `--title` (값)<br>`--values` (값)<br>`--set` (값, 여러 번)<br>`--force` (플래그) | `pages_write` | O (`props`) | 행의 제목·속성 값 바꾸기 (그사이 바뀌었으면 409, --force면 덮어씀) |
 
-### 2.5 데이터베이스 (`src/commands/databases.js`)
+### 댓글
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `db list` | 없음 | 없음 | `GET /api/databases` | `databases_read` | X | 전체 데이터베이스 목록(`id`, `title`, `page_title`) 조회 |
-| `db show` | `<db>` (필수) | 없음 | `GET /api/databases/:id` | `databases_read` | X | 스키마(`columns`)와 살아 있는 행(`rows`) 조회 (선택지 ID를 이름으로 디코딩) |
-| `db add-row` | `<db>` (필수) | `--title <제목>` (string, 필수)<br>`--set <속성>=<값>` (string, 다중 지정 가능) | `GET /api/databases/:id`<br>`POST /api/pages/:db/blocks` | `pages_write` | O (`create`) | 데이터베이스에 새 행 추가 (속성명·선택지명 사용, 다중 선택은 쉼표 구분, 체크박스는 `true`/`false`) |
-| `db set` | `<row>` (필수) | `--title <새 제목>` (string)<br>`--set <속성>=<값>` (string, 다중 지정 가능, `속성=`처럼 비우면 `null`로 삭제)<br>*(둘 중 하나 이상 필수)*<br>`--force` (boolean, 충돌 검사 생략) | `GET /api/pages/:id?blocks=false`<br>`PATCH /api/blocks/:id` | `pages_write` | O (`props`) | 데이터베이스 행의 제목·속성 값 변경 (`base_title`·`base_properties` 덮어쓰기 방지 포함) |
+| `list_comments` | `list_comments` | `<page_id>` (생략 가능) | `--unresolved-only` (값) | `comments_read` | X | 페이지의 댓글 토론과 댓글 (--unresolved-only true면 해결되지 않은 토론만) |
+| `add_comment` | `add_comment` | `<page_id>` | `--text` (값)<br>`--block-id` (값) | `comments_write` | O (`comment_add`) | 새 댓글 토론 (페이지 또는 그 안의 블록에) |
+| `reply_comment` | `reply_comment` | `<discussion_id>` | `--text` (값) | `comments_write` | O (`comment_reply`) | 답글 (해결된 토론이면 다시 열린다) |
+| `resolve_comment` | `resolve_comment` | `<discussion_id>` | `--resolved` (값) | `comments_manage` | O (`resolve`) | 토론 해결 표시 (--resolved false면 다시 열기) |
+| `edit_comment` | `edit_comment` | `<comment_id>` | `--text` (값) | `comments_manage` | X | 댓글 고치기 (되돌릴 수 없다) |
+| `delete_comment` | `delete_comment` | `<comment_id>` | - | `comments_manage` | X | 댓글 하나 지우기 (되돌릴 수 없다. 마지막 댓글이면 토론도 사라진다) |
+| `delete_discussion` | CLI 전용 | `<discussion_id>` | - | `comments_manage` | X | (CLI 전용) 토론 전체 지우기 (되돌릴 수 없다) |
 
-### 2.6 댓글 (`src/commands/comments.js`)
+### 휴지통·페이지 기록
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `comment list` | `[<page\|.>]` (생략 가능) | `--unresolved` (boolean, 해결되지 않은 토론만) | `GET /api/pages/:id/discussions` | `comments_read` | X | 페이지의 댓글 토론 스레드 및 댓글 목록 조회 |
-| `comment add` | `<page\|.>` (필수)<br>`<text>` (필수) | `--block <block>` (string, 특정 블록 지정) | `POST /api/pages/:id/discussions` | `comments_write` | O (`comment_add`) | 페이지 전체 또는 특정 블록에 새 댓글 토론 생성 |
-| `comment reply` | `<discussion>` (필수)<br>`<text>` (필수) | 없음 | `POST /api/discussions/:id/comments` | `comments_write` | O (`comment_reply`) | 토론에 답글 작성 (해결된 토론이면 자동으로 다시 열림) |
-| `comment resolve` | `<discussion>` (필수) | `--reopen` (boolean, 다시 열기) | `PATCH /api/discussions/:id` | `comments_manage` | O (`resolve`) | 토론을 해결됨으로 표시하거나 다시 열기(`--reopen`) |
-| `comment edit` | `<comment>` (필수)<br>`<text>` (필수) | 없음 | `PATCH /api/comments/:id` | `comments_manage` | X | 개별 댓글 내용 수정 (되돌리기 불가) |
-| `comment delete` | `<comment>` (필수) | 없음 | `DELETE /api/comments/:id` | `comments_manage` | X | 개별 댓글 영구 삭제 (마지막 댓글이면 토론도 함께 삭제, 되돌리기 불가) |
-| `comment delete-thread` | `<discussion>` (필수) | 없음 | `DELETE /api/discussions/:id` | `comments_manage` | X | 댓글 토론 스레드 전체 영구 삭제 (되돌리기 불가) |
+| `list_trash` | `list_trash` | - | `--limit` (값)<br>`--offset` (값) | `pages_read` | X | 휴지통의 페이지 (최근 지운 순: ID·제목·원래 부모·지운 시각). restore_block으로 되살린다 |
+| `list_page_history` | `list_page_history` | `<page_id>` (생략 가능) | `--limit` (값)<br>`--offset` (값) | `pages_read` | X | 페이지 기록 목록 (편집 전 자동 저장·직접 저장·복원 직전 등: 기록 ID·시각·사유·그때 제목·블록 수) |
+| `preview_page_history` | `preview_page_history` | `<page_id>` (생략 가능) | `--snapshot-id` (값)<br>`--max-chars` (값) | `pages_read` | X | 기록 하나의 그때 본문(Markdown)과 지금과 다른 블록 요약 (diff_summary·changes) |
+| `restore_page_history` | `restore_page_history` | `<page_id>` (생략 가능) | `--snapshot-id` (값) | `pages_delete` | X | 페이지를 기록 시점으로 되돌린다. 서버가 복원 직전 상태를 먼저 기록하므로 응답의 before 기록으로 다시 되돌릴 수 있다 — 기록 이후 생긴 블록은 휴지통으로 간다. 잠긴 페이지는 거절한다. 사용자가 요청했을 때만 쓴다 (session_undo로는 되돌리지 않는다) |
 
-### 2.7 변경 알림 · 파일 업로드 (`src/commands/changes.js`)
+### 변경 알림·파일
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `changes since` | `[<seq>]` (정수, 생략 시 세션 `lastSeq`) | `--page <page\|.>` (string)<br>`--include-own` (boolean, 이 CLI 세션 변경 포함) | `GET /api/changes`<br>`GET /api/changes?since=` | `pages_read` | X | 기준 번호 이후 변경 블록 조회 (중첩 블록·표 행 포함, `X-Tab-Id`로 자기 변경 기본 제외) |
-| `changes watch` | 없음 | `--page <page\|.>` (string)<br>`--count <N>` (string, 받을 건수)<br>`--wait <초>` (string, 대기 제한 초)<br>`--include-own` (boolean) | `GET /api/changes/stream` (SSE) | `pages_read` | X | 실시간 변경 이벤트 스트림 수신 (`--json` 시 이벤트별 JSONL 출력 후 마지막 줄에 요약 봉투 출력) |
-| `upload` | `<file>` (로컬 파일 경로, 필수) | `--name <표시 이름>` (string, 기본 파일명) | `POST /api/upload?name=` | `pages_write` | X | 바이너리 파일·이미지 업로드 후 상대 `url`, `absolute_url`, 삽입용 `markdown` 조각 반환 |
+| `list_changes` | `list_changes` | `<since>` (생략 가능) | `--wait-seconds` (값)<br>`--page-id` (값)<br>`--include-own` (플래그) | `pages_read` | X | 마지막으로 본 뒤(또는 since 번호 뒤) 바뀐 블록 목록. 처음이면 지금 번호만 기억한다. --wait-seconds면 새 변경을 그만큼 기다린다 — --page-id·--include-own은 CLI 추가 기능 (이 CLI 세션의 변경은 기본으로 뺀다). 30초보다 오래 기다리려면 watch_changes |
+| `watch_changes` | CLI 전용 | - | `--page-id` (값)<br>`--count` (값)<br>`--wait` (값)<br>`--include-own` (플래그) | `pages_read` | X | (CLI 전용) 실시간 변경 알림을 기다린다 (사용자의 편집을 기다렸다 이어서 작업할 때). --json이면 한 줄에 하나 |
+| `upload_file` | CLI 전용 | `<file>` | `--name` (값) | `pages_write` | X | (CLI 전용) 파일·이미지 업로드 → 주소(url). 본문에는 append_markdown의 Markdown ![설명](url)로 넣는다 |
 
-### 2.8 로컬 세션 (`src/commands/session.js`)
+### 세션
 
-| 명령 | 위치 인자 | 명령 옵션 | 호출 API | 필요 권한 | Undo | 동작 요약 |
+| 명령 | 같은 MCP 도구 | 위치 인자 | 옵션 | 필요 권한 | Undo | 설명 |
 |---|---|---|---|---|---|---|
-| `session status` | 없음 | 없음 | 로컬 전용 | - | X | 대상 서버, 토큰 유무, 세션 파일 경로, `tab_id`, `current_page`, `last_seq`, `history` 수 출력 |
-| `session history` | 없음 | `--limit <N>` (1 이상 정수, 기본 `20`) | 로컬 전용 | - | X | 세션에 기록된 되돌리기 가능 작업 내역(최대 50건 보관) 최신순 출력 |
-| `session undo` | 없음 | `--steps <N>` (1~50 정수, 기본 `1`) | 역연산 REST API 호출 | 각 역연산 권한 | - | 현재 서버에서 수행한 최근 작업을 `N`단계 역순으로 되돌림 (`set_text`는 `base_title` 충돌 검사 유지) |
-| `session clear` | 없음 | `--yes` (boolean, 필수) | 로컬 전용 | - | X | 세션 파일의 `history`와 `currentPage` 초기화 (`tabId`와 `lastSeq`는 유지) |
+| `session_status` | CLI 전용 | - | - | - | X | (CLI 전용) 세션 상태 (서버, 현재 페이지, 탭 ID, 변경 번호, 기록 수) |
+| `session_history` | CLI 전용 | - | `--limit` (값) | - | X | (CLI 전용) 되돌릴 수 있는 작업 기록 (최근이 위) |
+| `session_undo` | CLI 전용 | - | `--steps` (값) | - | X | (CLI 전용) 이 서버에서 한 마지막 작업을 되돌린다 (글은 그사이 바뀌었으면 409로 멈춤) |
+| `session_clear` | CLI 전용 | - | `--yes` (플래그) | - | X | (CLI 전용) 되돌리기 기록과 현재 페이지를 지운다 (탭 ID는 그대로) |
 
 ---
 
@@ -187,7 +197,7 @@
 - **`comment list --unresolved`:** 미해결 댓글 스레드만 필터링
 - **긴 문서 부분 읽기 / 블록 페이징:** `page show`의 제목 구역(`--heading`)·범위 지정, `block list`의 `--offset`·`--limit`
 
-#### B. 서버 `rest_category` 토큰 허용 목록 확장이 필요한 기능 (`my_notions/src/mcp.rs`)
+#### B. 서버 `rest_category` 토큰 허용 목록 확장이 필요한 기능 (`my_notions/src/mcp.rs`) — 0.2.0에서 허용 목록을 넓히는 대신 CLI가 `/mcp`로 같은 MCP 도구를 부르게 해 모두 해결 (`move_block`·`list_trash`·`list_page_history`·`preview_page_history`·`restore_page_history`·`list_blocks --format markdown`). 머리말 보존 가져오기는 하지 않음
 현재 서버 내부 MCP는 호출할 수 있으나 외부 REST 토큰(`rest_category`)에서는 `403`으로 막혀 있는 경로:
 - `POST /api/blocks/:id/move` — 블록 순서·부모 이동 (`move_block`)
 - `GET /api/trash` — 휴지통 목록 조회 (`list_trash`, 현재 CLI는 ID를 알아야만 `block restore` 가능)

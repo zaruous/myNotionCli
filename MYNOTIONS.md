@@ -10,47 +10,57 @@ CLI가 부르는 서버 API와, 그 API의 동작 규칙을 정리했습니다. 
 - **인증:** 로컬 모드는 인증이 없습니다. GitLab 로그인 모드에서는 개인 토큰 `Authorization: Bearer mnt_…`이 필요합니다.
   토큰은 발급할 때 고른 기능 묶음 안의 경로만 쓸 수 있습니다 (`src/mcp.rs`의 `rest_category`).
 - **데이터:** 블록 트리입니다. 블록 하나는 `{id, type, properties.title(리치 텍스트), parent_id, content[]}`로 이루어집니다.
-  - 리치 텍스트는 `[["글", [서식…]], …]` 꼴이고, CLI는 평문 `[["글"]]`만 씁니다.
+  - 리치 텍스트는 `[["글", [서식…]], …]` 꼴입니다. CLI는 새 글을 평문 `[["글"]]`로 쓰고, `replace_in_block`은 다른 조각의 서식을 그대로 둡니다. 서식 있는 새 글은 MCP 쪽 Markdown 해석을 씁니다.
   - 할 일의 체크 상태는 `properties.checked = [["Yes"]]`로 저장됩니다.
 
-## 명령 ↔ REST
+## 명령 ↔ 서버 요청
+
+명령 이름은 서버 MCP 도구 이름과 같습니다 (0.2.0). REST가 있으면 REST로 부르고(종료 코드·덮어쓰기 방지 유지), REST가 없거나 토큰 REST 허용 목록 밖이면 `POST /mcp`(JSON-RPC `tools/call`)로 그 MCP 도구를 부릅니다.
 
 | 명령 | 요청 | 비고 |
 |---|---|---|
 | `login` | `GET /api/changes` | 저장하기 전에 토큰 확인 (401 무효, 403 토큰은 맞음) |
 | `whoami` | `GET /getStatus`, `GET /api/changes` | |
+| `doctor` | `GET /getStatus`, `GET /api/pages/tree`·`/api/search`·`/api/databases` | 읽기 권한만 확인 |
 | `info` | `GET /getStatus` | 토큰 없이도 됨 |
-| `search` | `GET /api/search?q=&limit=` | |
-| `page list` | `GET /api/pages/tree` | |
-| `page show` | `GET /api/pages/:id/markdown` | `--blocks`면 `GET /api/pages/:id?blocks=false` |
-| `page use` | `GET /api/pages/:id?blocks=false` | 확인만 하고 세션에 저장 |
-| `page create` | `POST /api/pages` | 본문이 있으면 이어서 `POST /api/pages/:id/markdown` |
-| `page append` | `POST /api/pages/:id/markdown` | `{markdown, after_id?}` |
-| `page rename` | `PATCH /api/blocks/:id` | `{title, base_title}` |
-| `page move` | `POST /api/pages/:id/move` | `{parent_id}` |
-| `page delete` | `DELETE /api/blocks/:id` | |
-| `page backlinks` | `GET /api/pages/:id/backlinks` | |
-| `block list` | `GET /api/pages/:id?blocks=false` | `descendants`는 문서 순서 |
-| `block get` | `GET /api/blocks?ids=a,b` | 최대 200개 |
-| `block set-text` | `PATCH /api/blocks/:id` | `{title, base_title}` |
-| `block check` | `PATCH /api/blocks/:id` | `{checked}` |
-| `block add` | `POST /api/pages/:parent/blocks` | `{type, text, after_id/before_id}` |
-| `block delete` | `DELETE /api/blocks/:id` | |
-| `block restore` | `POST /api/blocks/:id/restore` | `{position:"end"}` |
-| `db list` | `GET /api/databases` | |
-| `db show` | `GET /api/databases/:id` | `{database, rows}` |
-| `db add-row` | `POST /api/pages/:db/blocks` | `{type:"page", title, properties}` |
-| `db set` | `PATCH /api/blocks/:row` | `{title?, properties?, base_title?, base_properties?}` |
-| `comment list` | `GET /api/pages/:id/discussions` | |
-| `comment add` | `POST /api/pages/:id/discussions` | `{text, block_id?}` |
-| `comment reply` | `POST /api/discussions/:id/comments` | |
-| `comment resolve` | `PATCH /api/discussions/:id` | `{resolved}` |
-| `comment edit` | `PATCH /api/comments/:id` | |
-| `comment delete` | `DELETE /api/comments/:id` | |
-| `comment delete-thread` | `DELETE /api/discussions/:id` | |
-| `changes since` | `GET /api/changes?since=` | `{seq, changes[], reset?}` |
-| `changes watch` | `GET /api/changes/stream` | SSE 이벤트 `change`, `reset` |
-| `upload` | `POST /api/upload?name=` | 본문은 파일 바이트 그대로 |
+| `search_pages` | `GET /api/search?q=&limit=&parent_id=&kind=&edited_after=&edited_before=&offset=` | 조건이 있으면 `{hits,total,offset,has_more,next_offset}` |
+| `list_pages` | `GET /api/pages/tree` | 조건(`--parent-id`·`--limit`·`--offset`)이 있으면 MCP `list_pages` |
+| `read_page` | `GET /api/pages/:id/markdown` | 구역(`--heading`·`--from-block`·`--to-block`)은 MCP `read_page` |
+| `list_blocks` | `GET /api/pages/:id?blocks=false` | `descendants`는 문서 순서. `--format markdown`은 MCP `list_blocks` |
+| `get_blocks` | `GET /api/blocks?ids=a,b` | 최대 200개. `--format markdown`은 MCP `get_blocks` |
+| `get_backlinks` | `GET /api/pages/:id/backlinks` | |
+| `use_page` | `GET /api/pages/:id?blocks=false` | 확인만 하고 세션에 저장 |
+| `create_page` | `POST /api/pages` | 본문이 있으면 이어서 `POST /api/pages/:id/markdown` |
+| `append_markdown` | `POST /api/pages/:id/markdown` | `{markdown}` |
+| `insert_markdown` | `POST /api/pages/:id/markdown` | `{markdown, after_id? 또는 before_id?}` |
+| `add_block` | `POST /api/pages/:parent/blocks` | `{type, text, after_id/before_id}` |
+| `update_block_text` | `PATCH /api/blocks/:id` | `{title, base_title}`. `--markdown true`는 MCP `update_block_text` |
+| `replace_in_block` | `PATCH /api/blocks/:id` | CLI가 리치 텍스트를 부분 치환해 `{title, base_title}`. `--replace-markdown true`는 MCP `replace_in_block` |
+| `move_block` | MCP `move_block` | 되돌리기용으로 `GET /api/pages/:id?blocks=false`·`GET /api/blocks?ids=<부모>`로 원래 자리를 기록 |
+| `set_block_type` | `PATCH /api/blocks/:id` | `{type}` |
+| `batch_edit` | MCP `batch_edit` | |
+| `check_block` | `PATCH /api/blocks/:id` | `{checked}` |
+| `move_page` | `POST /api/pages/:id/move` | `{parent_id}` |
+| `delete_block` | `DELETE /api/blocks/:id` | 페이지도 |
+| `restore_block` | `POST /api/blocks/:id/restore` | `{position:"end"}` |
+| `list_databases` | `GET /api/databases` | |
+| `read_database` | `GET /api/databases/:id` | `{database, rows}` |
+| `add_database_row` | `POST /api/pages/:db/blocks` | `{type:"page", title, properties}` |
+| `update_database_row` | `PATCH /api/blocks/:row` | `{title?, properties?, base_title?, base_properties?}` |
+| `list_comments` | `GET /api/pages/:id/discussions` | |
+| `add_comment` | `POST /api/pages/:id/discussions` | `{text, block_id?}` |
+| `reply_comment` | `POST /api/discussions/:id/comments` | |
+| `resolve_comment` | `PATCH /api/discussions/:id` | `{resolved}` |
+| `edit_comment` | `PATCH /api/comments/:id` | |
+| `delete_comment` | `DELETE /api/comments/:id` | |
+| `delete_discussion` | `DELETE /api/discussions/:id` | |
+| `list_trash` | MCP `list_trash` | |
+| `list_page_history` | MCP `list_page_history` | |
+| `preview_page_history` | MCP `preview_page_history` | |
+| `restore_page_history` | MCP `restore_page_history` | |
+| `list_changes` | `GET /api/changes?since=` | `{seq, changes[], reset?}`. `--wait-seconds`면 비어 있을 때 `GET /api/changes/stream`으로 기다린 뒤 다시 읽음 |
+| `watch_changes` | `GET /api/changes/stream` | SSE 이벤트 `change`, `reset` |
+| `upload_file` | `POST /api/upload?name=` | 본문은 파일 바이트 그대로 |
 
 ## 동작 규칙
 
@@ -60,7 +70,7 @@ CLI가 부르는 서버 API와, 그 API의 동작 규칙을 정리했습니다. 
   - 서버는 이 값을 변경 알림의 `origin`에 실어 보냅니다.
   - CLI는 자기 `origin`과 같은 알림을 걸러, 사용자가 한 편집만 보여 줍니다.
 - **잠긴 페이지:** 쓰기 요청은 423으로 거부됩니다.
-- **지우기:** 휴지통으로 옮기는 동작입니다 (`alive=false`). `restore`로 되살릴 수 있습니다.
+- **지우기:** 휴지통으로 옮기는 동작입니다 (`alive=false`). `restore_block`으로 되살릴 수 있습니다.
 
 ## 세션 파일 (`~/.mynotions/session.json`)
 

@@ -59,7 +59,7 @@ after(() => {
 function cli(...args) {
   const r = spawnSync(process.execPath, [bin, ...args, '--server', base, '--json'], {
     encoding: 'utf8',
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_SERVER: '' },
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_SERVER: '', MYN_NO_UPDATE_CHECK: '1' },
   });
   const first = r.stdout.trim().split('\n').at(-1);
   let body = null;
@@ -78,71 +78,71 @@ test('info: 연결', { skip }, () => {
 });
 
 test('page create + Markdown 본문, page use, page show', { skip }, () => {
-  const d = ok(cli('page', 'create', 'CLI 시험 페이지', '--markdown', '# 제목\n\n첫 문단\n\n- [ ] 할 일', '--use'));
+  const d = ok(cli('create_page', 'CLI 시험 페이지', '--markdown', '# 제목\n\n첫 문단\n\n- [ ] 할 일', '--use'));
   pageId = d.id;
   assert.ok(d.blocks >= 3);
-  const show = ok(cli('page', 'show'));
+  const show = ok(cli('read_page'));
   assert.match(show.markdown, /첫 문단/);
-  blocks = ok(cli('block', 'list', '.')).blocks;
+  blocks = ok(cli('list_blocks', '.')).blocks;
   assert.ok(blocks.some((b) => b.type === 'to_do'));
 });
 
 test('block set-text: 기준이 맞으면 저장, 낡은 --expect는 409(종료 5)', { skip }, () => {
   const para = blocks.find((b) => b.text === '첫 문단');
-  ok(cli('block', 'set-text', para.id, '고친 문단', '--expect', '첫 문단'));
-  const stale = cli('block', 'set-text', para.id, '또 고침', '--expect', '첫 문단');
+  ok(cli('update_block_text', para.id, '--text', '고친 문단', '--expect', '첫 문단'));
+  const stale = cli('update_block_text', para.id, '--text', '또 고침', '--expect', '첫 문단');
   assert.equal(stale.code, 5);
   assert.equal(stale.body.error.code, 'conflict');
   assert.equal(stale.body.error.latest.text, '고친 문단');
   // 되돌리기: 마지막 작업(set-text)을 되돌린다
-  ok(cli('session', 'undo'));
-  assert.equal(ok(cli('block', 'get', para.id))[0].text, '첫 문단');
+  ok(cli('session_undo'));
+  assert.equal(ok(cli('get_blocks', para.id)).blocks[0].text, '첫 문단');
 });
 
 test('block check / add / delete + undo(되살리기)', { skip }, () => {
   const todo = blocks.find((b) => b.type === 'to_do');
-  ok(cli('block', 'check', todo.id));
-  assert.equal(ok(cli('block', 'get', todo.id))[0].checked, true);
-  const added = ok(cli('block', 'add', '.', '추가한 줄', '--type', 'to_do'));
+  ok(cli('check_block', todo.id));
+  assert.equal(ok(cli('get_blocks', todo.id)).blocks[0].checked, true);
+  const added = ok(cli('add_block', '.', '--text', '추가한 줄', '--type', 'to_do'));
   assert.equal(added.type, 'to_do');
-  ok(cli('block', 'delete', added.id));
-  assert.equal(ok(cli('block', 'get', added.id))[0].alive, false);
-  ok(cli('session', 'undo'));
-  assert.notEqual(ok(cli('block', 'get', added.id))[0].alive, false);
+  ok(cli('delete_block', added.id));
+  assert.equal(ok(cli('get_blocks', added.id)).blocks[0].alive, false);
+  ok(cli('session_undo'));
+  assert.notEqual(ok(cli('get_blocks', added.id)).blocks[0].alive, false);
 });
 
 test('댓글: 달기·답글·해결·목록', { skip }, () => {
-  const d = ok(cli('comment', 'add', '.', '검토 부탁'));
-  const r = ok(cli('comment', 'reply', d.id, '확인했습니다'));
+  const d = ok(cli('add_comment', '.', '--text', '검토 부탁'));
+  const r = ok(cli('reply_comment', d.id, '--text', '확인했습니다'));
   assert.notEqual(r.id, d.id, '답글 ID는 토론 ID가 아니라 새 댓글 ID');
-  const e = ok(cli('comment', 'edit', r.id, '확인했습니다 (고침)'));
+  const e = ok(cli('edit_comment', r.id, '--text', '확인했습니다 (고침)'));
   assert.equal(e.text, '확인했습니다 (고침)');
-  ok(cli('comment', 'resolve', d.id));
-  let list = ok(cli('comment', 'list'));
+  ok(cli('resolve_comment', d.id));
+  let list = ok(cli('list_comments'));
   assert.equal(list[0].resolved, true);
   assert.equal(list[0].comments.length, 2);
-  ok(cli('session', 'undo')); // 해결 표시 되돌리기
-  ok(cli('session', 'undo')); // 답글 지우기
-  list = ok(cli('comment', 'list'));
+  ok(cli('session_undo')); // 해결 표시 되돌리기
+  ok(cli('session_undo')); // 답글 지우기
+  list = ok(cli('list_comments'));
   assert.equal(list[0].resolved, false);
   assert.deepEqual(list[0].comments.map((c) => c.text), ['검토 부탁']);
 });
 
 test('search', { skip }, () => {
-  const hits = ok(cli('search', 'CLI 시험'));
+  const hits = ok(cli('search_pages', 'CLI 시험'));
   assert.ok(hits.some((h) => h.page_id === pageId));
 });
 
 test('changes since: 다른 곳(사용자 화면)의 변경만 보인다', { skip }, async () => {
-  ok(cli('changes', 'since')); // 시작 번호 기억 (처음이면)
-  ok(cli('changes', 'since')); // 지금까지의 것 비우기
-  ok(cli('block', 'add', '.', 'CLI가 쓴 줄'));
+  ok(cli('list_changes')); // 시작 번호 기억 (처음이면)
+  ok(cli('list_changes')); // 지금까지의 것 비우기
+  ok(cli('add_block', '.', '--text', 'CLI가 쓴 줄'));
   const para = blocks.find((b) => b.type === 'text');
   const res = await fetch(`${base}/api/blocks/${para.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ title: [['사용자 편집']] }),
   });
   assert.ok(res.ok);
-  const d = ok(cli('changes', 'since'));
+  const d = ok(cli('list_changes'));
   assert.ok(d.changes.some((c) => c.block === para.id), JSON.stringify(d));
   assert.ok(d.changes.every((c) => c.block !== undefined));
   // CLI 자신의 변경은 걸러졌다 (--include-own이면 보인다)
@@ -150,8 +150,8 @@ test('changes since: 다른 곳(사용자 화면)의 변경만 보인다', { ski
 
 test('changes watch: 외부 편집을 기다렸다 받는다', { skip }, async () => {
   const para = blocks.find((b) => b.type === 'text');
-  const child = spawn(process.execPath, [bin, 'changes', 'watch', '--count', '1', '--wait', '10', '--server', base, '--json'], {
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '' },
+  const child = spawn(process.execPath, [bin, 'watch_changes', '--count', '1', '--wait', '10', '--server', base, '--json'], {
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
   });
   let out = '';
   child.stdout.on('data', (c) => { out += c; });
@@ -168,18 +168,18 @@ test('changes watch: 외부 편집을 기다렸다 받는다', { skip }, async (
 });
 
 test('표·이미지 요약 및 changes --page .(중첩 표 행 편집 감지·다른 페이지 제외)', { skip }, async () => {
-  const appended = ok(cli('page', 'append', '.', '--markdown', '| 항목 | 값 |\n|---|---|\n| 사과 | 10 |\n\n![샘플](/uploads/sample.png)'));
+  const appended = ok(cli('append_markdown', '.', '--markdown', '| 항목 | 값 |\n|---|---|\n| 사과 | 10 |\n\n![샘플](/uploads/sample.png)'));
   assert.ok(appended.blocks.length >= 2);
-  const listed = ok(cli('block', 'list', '.')).blocks;
+  const listed = ok(cli('list_blocks', '.')).blocks;
   const row = listed.find((b) => b.type === 'table_row' && b.text === '사과 | 10');
   const img = listed.find((b) => b.type === 'image');
   assert.ok(row && Object.values(row.cells).includes('사과'), JSON.stringify(listed));
   assert.equal(img?.source, '/uploads/sample.png');
   assert.equal(img?.caption, '샘플');
 
-  const other = ok(cli('page', 'create', '다른 페이지', '--markdown', '무관한 글'));
-  const otherBlock = ok(cli('block', 'list', other.id)).blocks[0];
-  ok(cli('changes', 'since', '--page', '.')); // 기준 갱신
+  const other = ok(cli('create_page', '다른 페이지', '--markdown', '무관한 글'));
+  const otherBlock = ok(cli('list_blocks', other.id)).blocks[0];
+  ok(cli('list_changes', '--page-id', '.')); // 기준 갱신
 
   const colKey = Object.keys(row.cells)[0];
   await fetch(`${base}/api/blocks/${otherBlock.id}`, {
@@ -188,12 +188,12 @@ test('표·이미지 요약 및 changes --page .(중첩 표 행 편집 감지·�
   await fetch(`${base}/api/blocks/${row.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ properties: { [colKey]: [['배']] } }),
   });
-  const since = ok(cli('changes', 'since', '--page', '.'));
+  const since = ok(cli('list_changes', '--page-id', '.'));
   assert.ok(since.changes.some((c) => c.block === row.id), JSON.stringify(since));
   assert.ok(since.changes.every((c) => c.block !== otherBlock.id), JSON.stringify(since));
 
-  const child = spawn(process.execPath, [bin, 'changes', 'watch', '--page', '.', '--count', '1', '--wait', '10', '--server', base, '--json'], {
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '' },
+  const child = spawn(process.execPath, [bin, 'watch_changes', '--page-id', '.', '--count', '1', '--wait', '10', '--server', base, '--json'], {
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
   });
   let out = '';
   child.stdout.on('data', (c) => { out += c; });
@@ -223,27 +223,27 @@ test('db: 행 추가, --title·--set 수정, undo 복원 및 외부 편집 409 �
       },
     }),
   }).then((r) => r.json());
-  assert.ok(ok(cli('db', 'list')).some((d) => d.id === created.id));
+  assert.ok(ok(cli('list_databases')).some((d) => d.id === created.id));
 
-  const row = ok(cli('db', 'add-row', created.id, '--title', '첫 작업', '--set', '상태=진행'));
-  assert.equal(cli('db', 'set', row.id, '--set', '이름=틀린방식').code, 2);
-  ok(cli('db', 'set', row.id, '--title', '고친 작업', '--set', '상태=완료'));
+  const row = ok(cli('add_database_row', created.id, '--title', '첫 작업', '--set', '상태=진행'));
+  assert.equal(cli('update_database_row', row.id, '--set', '이름=틀린방식').code, 2);
+  ok(cli('update_database_row', row.id, '--title', '고친 작업', '--set', '상태=완료'));
 
-  let shown = ok(cli('db', 'show', created.id));
+  let shown = ok(cli('read_database', created.id));
   assert.deepEqual(shown.rows[0].values, { 이름: '고친 작업', 상태: '완료' });
 
-  ok(cli('session', 'undo'));
-  shown = ok(cli('db', 'show', created.id));
+  ok(cli('session_undo'));
+  shown = ok(cli('read_database', created.id));
   assert.deepEqual(shown.rows[0].values, { 이름: '첫 작업', 상태: '진행' });
 
   // 다시 고친 뒤 외부에서 값을 바꾸면 undo가 base_properties 불일치로 409(종료 5)로 멈춰 덮어쓰지 않는다
-  ok(cli('db', 'set', row.id, '--set', '상태=완료'));
+  ok(cli('update_database_row', row.id, '--set', '상태=완료'));
   await fetch(`${base}/api/blocks/${row.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' },
     body: JSON.stringify({ properties: { s1: [['o1']] } }),
   });
-  const conflict = cli('session', 'undo');
+  const conflict = cli('session_undo');
   assert.equal(conflict.code, 5);
   assert.equal(conflict.body.error.code, 'conflict');
 });
@@ -251,23 +251,23 @@ test('db: 행 추가, --title·--set 수정, undo 복원 및 외부 편집 409 �
 test('upload: 주소와 Markdown 조각', { skip }, () => {
   const f = path.join(tmp, 'note.txt');
   fs.writeFileSync(f, '안녕');
-  const d = ok(cli('upload', f));
+  const d = ok(cli('upload_file', f));
   assert.match(d.url, /^\/uploads\//);
   assert.equal(d.absolute_url, base + d.url);
   assert.match(d.markdown, /^\[note\.txt\]\(/);
 });
 
 test('없는 ID는 종료 코드 3', { skip }, () => {
-  const r = cli('page', 'show', '00000000-0000-4000-8000-000000000000');
+  const r = cli('read_page', '00000000-0000-4000-8000-000000000000');
   assert.equal(r.code, 3);
   assert.equal(r.body.error.code, 'not_found');
 });
 
 test('page delete + undo', { skip }, () => {
-  ok(cli('page', 'delete', pageId));
-  assert.equal(cli('page', 'show', pageId).code, 3);
-  ok(cli('session', 'undo'));
-  ok(cli('page', 'show', pageId));
+  ok(cli('delete_block', pageId));
+  assert.equal(cli('read_page', pageId).code, 3);
+  ok(cli('session_undo'));
+  ok(cli('read_page', pageId));
 });
 
 test('login / whoami / logout (로컬 모드는 토큰을 검사하지 않아 형식만 본다)', { skip }, () => {
@@ -283,11 +283,11 @@ test('login / whoami / logout (로컬 모드는 토큰을 검사하지 않아 �
 });
 
 test('에이전트 사용성: 구역 읽기·조건 검색·앞에 넣기·서식 보존 바꾸기·종류 바꾸기·블록 나눠 읽기·미해결 댓글·doctor', { skip }, () => {
-  const p = ok(cli('page', 'create', '사용성 시험', '--markdown', '# 개요\n\n개요 문단 **굵은 글** 끝\n\n## 세부\n\n세부 문단\n\n# 부록\n\n부록 문단'));
-  const child = ok(cli('page', 'create', '사용성 하위', '--parent', p.id));
+  const p = ok(cli('create_page', '사용성 시험', '--markdown', '# 개요\n\n개요 문단 **굵은 글** 끝\n\n## 세부\n\n세부 문단\n\n# 부록\n\n부록 문단'));
+  const child = ok(cli('create_page', '사용성 하위', '--parent-id', p.id));
 
   // page show --heading: 서버 MCP read_page와 같은 구역 (다음 같은 수준 제목 앞까지)
-  const part = ok(cli('page', 'show', p.id, '--heading', '개요'));
+  const part = ok(cli('read_page', p.id, '--heading', '개요'));
   // markdown은 JSON 글이 아니라 Markdown 자체 (read_page의 구역 응답을 풀어서)
   assert.ok(part.markdown.startsWith('# 개요\n'), part.markdown);
   assert.equal(part.markdown, '# 개요\n\n개요 문단 **굵은 글** 끝\n\n## 세부\n\n세부 문단');
@@ -295,60 +295,154 @@ test('에이전트 사용성: 구역 읽기·조건 검색·앞에 넣기·서�
   assert.equal(part.range.heading, '개요');
   assert.equal(part.blocks.length, 4);
   // --from·--to: 블록 범위
-  const ids = ok(cli('block', 'list', p.id)).blocks;
-  const sub = ok(cli('page', 'show', p.id, '--from', ids[2].id, '--to', ids[3].id));
+  const ids = ok(cli('list_blocks', p.id)).blocks;
+  const sub = ok(cli('read_page', p.id, '--from-block', ids[2].id, '--to-block', ids[3].id));
   assert.equal(sub.markdown, '## 세부\n\n세부 문단');
-  const missing = cli('page', 'show', p.id, '--heading', '없는 제목');
+  const missing = cli('read_page', p.id, '--heading', '없는 제목');
   assert.notEqual(missing.code, 0);
   assert.match(missing.body.error.message, /제목 목록/);
 
   // search: 조건·페이징 (서버가 거른 뒤 나눈다)
-  const s = ok(cli('search', '--parent', p.id, '--limit', '1'));
+  const s = ok(cli('search_pages', '--parent-id', p.id, '--limit', '1'));
   assert.equal(s.total, 2, '이 페이지와 그 아래');
   assert.equal(s.hits.length, 1);
   assert.equal(s.has_more, true);
-  const s2 = ok(cli('search', '--parent', p.id, '--limit', '1', '--offset', String(s.next_offset)));
+  const s2 = ok(cli('search_pages', '--parent-id', p.id, '--limit', '1', '--offset', String(s.next_offset)));
   assert.notEqual(s2.hits[0].page_id, s.hits[0].page_id);
   assert.equal(s2.has_more, false);
-  assert.ok(ok(cli('search', '사용성')).some((h) => h.page_id === child.id), '조건 없으면 예전 배열');
+  assert.ok(ok(cli('search_pages', '사용성')).some((h) => h.page_id === child.id), '조건 없으면 예전 배열');
 
   // page append --before
-  let list = ok(cli('block', 'list', p.id)).blocks;
+  let list = ok(cli('list_blocks', p.id)).blocks;
   const appendix = list.find((b) => b.text === '부록');
-  ok(cli('page', 'append', p.id, '--markdown', '부록 앞 문단', '--before', appendix.id));
-  list = ok(cli('block', 'list', p.id)).blocks;
+  ok(cli('insert_markdown', p.id, '--markdown', '부록 앞 문단', '--before-id', appendix.id));
+  list = ok(cli('list_blocks', p.id)).blocks;
   assert.equal(list[list.findIndex((b) => b.id === appendix.id) - 1].text, '부록 앞 문단');
 
   // block replace: 굵게 서식을 지키고 한 곳만, undo
   const para = list.find((b) => b.text.startsWith('개요 문단'));
-  const r = ok(cli('block', 'replace', para.id, '굵은', '진한'));
+  const r = ok(cli('replace_in_block', para.id, '--before-text', '굵은', '--replace-text', '진한'));
   assert.equal(r.text, '개요 문단 진한 글 끝');
-  assert.match(ok(cli('page', 'show', p.id)).markdown, /\*\*진한 글\*\*/, '서식 보존');
-  assert.equal(cli('block', 'replace', para.id, ' ', '_').code, 2, '여러 곳이면 거부');
-  ok(cli('session', 'undo'));
-  assert.equal(ok(cli('block', 'get', para.id))[0].text, '개요 문단 굵은 글 끝');
+  assert.match(ok(cli('read_page', p.id)).markdown, /\*\*진한 글\*\*/, '서식 보존');
+  assert.equal(cli('replace_in_block', para.id, '--before-text', ' ', '--replace-text', '_').code, 2, '여러 곳이면 거부');
+  ok(cli('session_undo'));
+  assert.equal(ok(cli('get_blocks', para.id)).blocks[0].text, '개요 문단 굵은 글 끝');
 
   // block set-type + undo
-  const t = ok(cli('block', 'set-type', para.id, 'quote'));
+  const t = ok(cli('set_block_type', para.id, '--type', 'quote'));
   assert.deepEqual([t.previous, t.type], ['text', 'quote']);
-  assert.equal(ok(cli('block', 'get', para.id))[0].type, 'quote');
-  ok(cli('session', 'undo'));
-  assert.equal(ok(cli('block', 'get', para.id))[0].type, 'text');
+  assert.equal(ok(cli('get_blocks', para.id)).blocks[0].type, 'quote');
+  ok(cli('session_undo'));
+  assert.equal(ok(cli('get_blocks', para.id)).blocks[0].type, 'text');
 
   // block list --offset·--limit
-  const all = ok(cli('block', 'list', p.id)).blocks;
-  const pg = ok(cli('block', 'list', p.id, '--offset', '2', '--limit', '2'));
+  const all = ok(cli('list_blocks', p.id)).blocks;
+  const pg = ok(cli('list_blocks', p.id, '--offset', '2', '--limit', '2'));
   assert.deepEqual(pg.blocks.map((b) => b.id), all.slice(2, 4).map((b) => b.id));
   assert.deepEqual([pg.total, pg.has_more, pg.next_offset], [all.length, true, 4]);
 
   // comment list --unresolved
-  const open = ok(cli('comment', 'add', p.id, '열린 토론'));
-  const done = ok(cli('comment', 'add', p.id, '닫을 토론'));
-  ok(cli('comment', 'resolve', done.id));
-  assert.deepEqual(ok(cli('comment', 'list', p.id, '--unresolved')).map((d) => d.id), [open.id]);
-  assert.equal(ok(cli('comment', 'list', p.id)).length, 2);
+  const open = ok(cli('add_comment', p.id, '--text', '열린 토론'));
+  const done = ok(cli('add_comment', p.id, '--text', '닫을 토론'));
+  ok(cli('resolve_comment', done.id));
+  assert.deepEqual(ok(cli('list_comments', p.id, '--unresolved-only', 'true')).map((d) => d.id), [open.id]);
+  assert.equal(ok(cli('list_comments', p.id)).length, 2);
 
   // doctor: 로컬 모드는 인증이 필요 없다
   const doc = ok(cli('doctor'));
   assert.deepEqual([doc.ok, doc.network.ok, doc.auth.status], [true, true, 'not_required']);
+});
+
+test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지통·페이지 기록·변경 기다리기·Markdown 서식 쓰기', { skip }, async () => {
+  const p = ok(cli('create_page', '이름 맞추기 시험', '--markdown', '첫째\n\n둘째\n\n셋째\n\n- [ ] 할 일'));
+  const child = ok(cli('create_page', '지울 하위', '--parent-id', p.id));
+  let list = ok(cli('list_blocks', p.id)).blocks;
+  const [a, b, c] = ['첫째', '둘째', '셋째'].map((t) => list.find((x) => x.text === t).id);
+  const order = () => ok(cli('list_blocks', p.id)).blocks.filter((x) => x.type === 'text').map((x) => x.text);
+
+  // move_block: 셋째를 첫째 앞으로, undo면 원래 자리 (둘째 뒤)
+  const moved = ok(cli('move_block', c, '--before-id', a));
+  assert.equal(moved.id, c);
+  assert.deepEqual(order(), ['셋째', '첫째', '둘째']);
+  ok(cli('session_undo'));
+  assert.deepEqual(order(), ['첫째', '둘째', '셋째']);
+  assert.equal(cli('move_block', c).code, 2, '옮길 곳 없음');
+
+  // batch_edit: 전부 검증한 뒤 적용, 틀린 항목이 있으면 아무것도 안 바뀜 (results를 오류에)
+  const edits = JSON.stringify([
+    { op: 'replace', block_id: a, before_text: '첫', replace_text: '1' },
+    { op: 'set_type', block_id: b, type: 'quote' },
+  ]);
+  const done = ok(cli('batch_edit', '--edits', edits));
+  assert.equal(done.applied, 2);
+  assert.equal(ok(cli('get_blocks', a)).blocks[0].text, '1째');
+  assert.equal(ok(cli('get_blocks', b)).blocks[0].type, 'quote');
+  const bad = cli('batch_edit', '--edits', JSON.stringify([{ op: 'replace', block_id: a, before_text: '없는 글', replace_text: 'x' }]));
+  assert.equal(bad.code, 9);
+  assert.equal(bad.body.error.results[0].ok, false);
+  assert.equal(ok(cli('get_blocks', a)).blocks[0].text, '1째', '틀린 일괄 수정은 아무것도 바꾸지 않는다');
+
+  // update_block_text --markdown true / replace_in_block --replace-markdown true: 서식은 서버가 해석
+  ok(cli('update_block_text', a, '--text', '**굵게** 첫째', '--markdown', 'true'));
+  assert.match(ok(cli('read_page', p.id)).markdown, /\*\*굵게\*\* 첫째/);
+  ok(cli('replace_in_block', c, '--before-text', '셋째', '--replace-text', '`코드` 셋째', '--replace-markdown', 'true'));
+  assert.match(ok(cli('read_page', p.id)).markdown, /`코드` 셋째/);
+  ok(cli('session_undo'));
+  assert.equal(ok(cli('get_blocks', c)).blocks[0].text, '셋째', 'Markdown 바꾸기도 undo');
+
+  // list_blocks --format markdown (MCP), check_block --checked true|false
+  const md = ok(cli('list_blocks', p.id, '--format', 'markdown'));
+  assert.ok(md.blocks.find((x) => x.id === a).markdown.includes('**굵게**'));
+  const todo = list.find((x) => x.type === 'to_do').id;
+  ok(cli('check_block', todo));
+  assert.equal(ok(cli('get_blocks', todo)).blocks[0].checked, true);
+  ok(cli('check_block', todo, '--checked', 'false'));
+  assert.equal(ok(cli('get_blocks', todo)).blocks[0].checked, false);
+
+  // list_pages --parent-id·--offset, list_trash → restore_block
+  const sub = ok(cli('list_pages', '--parent-id', p.id, '--offset', '0'));
+  assert.deepEqual([sub.total, sub.pages[0].id], [1, child.id]);
+  ok(cli('delete_block', child.id));
+  const trash = ok(cli('list_trash', '--limit', '5'));
+  assert.ok(trash.pages.some((x) => x.id === child.id), JSON.stringify(trash));
+  ok(cli('restore_block', child.id));
+  assert.ok(!ok(cli('list_trash')).pages.some((x) => x.id === child.id));
+
+  // 페이지 기록: 직접 저장 → 고침 → 미리보기 → 되돌리기
+  const snap = await fetch(`${base}/api/pages/${p.id}/history`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.ok(snap.ok);
+  ok(cli('update_block_text', b, '--text', '기록 뒤에 고침'));
+  const hist = ok(cli('list_page_history', p.id));
+  const sid = hist.snapshots.find((x) => x.reason === 'manual').id;
+  const pv = ok(cli('preview_page_history', p.id, '--snapshot-id', String(sid)));
+  assert.match(pv.markdown, /둘째/);
+  assert.ok(pv.diff_summary.changed >= 1, JSON.stringify(pv.diff_summary));
+  const rs = ok(cli('restore_page_history', p.id, '--snapshot-id', String(sid)));
+  assert.equal(rs.restored, sid);
+  assert.equal(ok(cli('get_blocks', b)).blocks[0].text, '둘째');
+  assert.equal(cli('preview_page_history', p.id).code, 2, '--snapshot-id 필요');
+
+  // list_changes --wait-seconds: 다른 곳의 편집을 기다렸다 받는다
+  ok(cli('list_changes'));
+  ok(cli('list_changes'));
+  setTimeout(() => fetch(`${base}/api/blocks/${a}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ title: [['기다린 편집']] }),
+  }), 700);
+  const waited = await new Promise((resolve) => {
+    const proc = spawn(process.execPath, [bin, 'list_changes', '--wait-seconds', '10', '--server', base, '--json'], {
+      env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
+    });
+    let out = '';
+    proc.stdout.on('data', (d) => { out += d; });
+    proc.on('close', (code) => resolve({ code, body: JSON.parse(out.trim().split('\n').at(-1)) }));
+  });
+  assert.equal(waited.code, 0);
+  assert.ok(waited.body.data.changes.some((x) => x.block === a), JSON.stringify(waited.body));
+
+  // resolve_comment --resolved false, list_comments --unresolved-only true
+  const d = ok(cli('add_comment', p.id, '--text', '토론'));
+  ok(cli('resolve_comment', d.id));
+  assert.equal(ok(cli('list_comments', p.id, '--unresolved-only', 'true')).length, 0);
+  ok(cli('resolve_comment', d.id, '--resolved', 'false'));
+  assert.equal(ok(cli('list_comments', p.id, '--unresolved-only', 'true')).length, 1);
 });
