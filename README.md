@@ -69,7 +69,7 @@ codex plugin marketplace remove mynotions-tools
 | `mynotions` 명령 | 플러그인의 `bin/`이 Claude의 셸 PATH에 들어갑니다 (sh와 Windows용 `.cmd`) |
 | 스킬 `cli-anything-mynotions` | Claude가 언제, 어떻게 CLI를 쓸지 정한 지침 (덮어쓰기 방지, 충돌 처리, 되돌리기) |
 | MCP 서버 `mynotions` | 서버의 `/mcp` 도구 33개(부분 바꾸기 `replace_in_block`, 중간 삽입 `insert_markdown`, 블록 옮기기·종류 바꾸기 `move_block`·`set_block_type`, 여러 수정 한 번에 `batch_edit`, 되살리기 `restore_block`, 데이터베이스 행 추가·값 바꾸기 `add_database_row`·`update_database_row`, 휴지통·기록 보기 `list_trash`·`list_page_history`·`preview_page_history`, 기록 복원 `restore_page_history`, 편집 기다리기 `list_changes`의 `wait_seconds` 포함). 플러그인에 입력한 주소와 토큰으로 연결합니다 |
-| SessionStart hook | 세션을 시작할 때 `mynotions plugin sync`가 플러그인 설정을 CLI 로그인 파일에 맞춥니다. 그래서 `mynotions login`을 따로 하지 않아도 됩니다. 아무것도 출력하지 않습니다 |
+| SessionStart hook | 세션을 시작할 때 `mynotions plugin_sync`가 플러그인 설정을 CLI 로그인 파일에 맞춥니다. 그래서 `mynotions login`을 따로 하지 않아도 됩니다. 아무것도 출력하지 않습니다 |
 
 **업데이트:** 새 버전이 나오면 `/plugin marketplace update mynotions-tools`를 실행합니다. `/plugin` → Marketplaces에서 자동 업데이트를 켤 수도 있습니다.
 
@@ -149,57 +149,70 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 
 ## 명령
 
-| 묶음 | 명령 | 필요한 토큰 권한 |
-|---|---|---|
-| 시작 | `login`, `logout`, `whoami`, `doctor` | - |
-| 시작 | `info` | - |
-| 시작 | `search [검색어] [--parent --kind --edited-after --edited-before --offset --limit]` | `search` |
-| 페이지 | `page list` | `pages_read` |
-| 페이지 | `page show [페이지] [--blocks \| --heading <제목> \| --from <블록> --to <블록>]` | `pages_read` (구역 읽기는 서버 MCP `read_page`) |
-| 페이지 | `page use <페이지>` | `pages_read` |
-| 페이지 | `page backlinks` | `pages_read` |
-| 페이지 | `page create <제목> [--parent] [--markdown/--file] [--use]` | `pages_write` |
-| 페이지 | `page append [--after <블록> \| --before <블록>]` | `pages_write` |
-| 페이지 | `page rename` | `pages_write` |
-| 페이지 | `page move` | `pages_delete` |
-| 페이지 | `page delete` | `pages_delete` |
-| 블록 | `block list [--offset N] [--limit N]` | `pages_read` |
-| 블록 | `block get <ID…>` | `pages_read` |
-| 블록 | `block set-text <블록> <글> [--expect/--force]` | `pages_write` |
-| 블록 | `block replace <블록> <바꿀 글> <새 글> [--force]` (서식 보존) | `pages_write` |
-| 블록 | `block set-type <블록> <종류>` | `pages_write` |
-| 블록 | `block check` | `pages_write` |
-| 블록 | `block add` | `pages_write` |
-| 블록 | `block delete` | `pages_delete` |
-| 블록 | `block restore` | `pages_delete` |
-| 데이터베이스 | `db list` | `databases_read` |
-| 데이터베이스 | `db show <DB>` | `databases_read` |
-| 데이터베이스 | `db add-row <DB> --title --set 이름=값` | `pages_write` |
-| 데이터베이스 | `db set <행> [--title] [--set 이름=값] [--force]` | `pages_write` |
-| 댓글 | `comment list [--unresolved]` | `comments_read` |
-| 댓글 | `comment add` | `comments_write` |
-| 댓글 | `comment reply` | `comments_write` |
-| 댓글 | `comment resolve` | `comments_manage` |
-| 댓글 | `comment edit` | `comments_manage` |
-| 댓글 | `comment delete` | `comments_manage` |
-| 댓글 | `comment delete-thread` | `comments_manage` |
-| 변경 알림 | `changes since [번호] [--page]` | `pages_read` |
-| 변경 알림 | `changes watch [--page --count --wait]` | `pages_read` |
-| 파일 | `upload <파일>` | `pages_write` |
-| 세션 | `session status` | - |
-| 세션 | `session history` | - |
-| 세션 | `session undo [--steps N]` | - |
-| 세션 | `session clear --yes` | - |
+**이름 규칙 (0.2.0부터):** CLI 명령 이름은 서버 MCP 도구 이름과 같습니다 (예: `replace_in_block`, `read_page`). 옵션은 MCP 매개변수 이름의 `_`를 `-`로 바꾼 것입니다 (예: `before_text` → `--before-text`). 서버 REST 필드에 같은 뜻의 이름이 있으면 그 이름을 먼저 따릅니다 (`parent_id`·`after_id`·`edited_after`·`snapshot_id` 등).
+- 대상 ID 하나는 위치 인자로 받습니다. `page_id`는 `.`(현재 페이지)로 쓸 수 있습니다.
+- MCP의 boolean은 값으로 줍니다 (`--checked false`, `--markdown true`).
+- MCP에 없는 기능은 같은 snake_case 규칙의 CLI 전용 명령입니다 (`use_page`, `watch_changes`, `upload_file`, `session_undo` …).
+- 예전 이름(`page show` 등)을 쓰면 새 이름을 알려 주고 종료 코드 2로 끝납니다.
 
-세션 명령은 로컬에서만 동작합니다. 단, `session undo`는 되돌리는 작업에 필요한 권한이 있어야 합니다.
+| 묶음 | 명령 | 같은 MCP 도구 | 필요한 토큰 권한 |
+|---|---|---|---|
+| 시작 | `login [--token <토큰> \| --with-token(표준 입력)] [--no-browser] [--no-verify]` | CLI 전용 | - |
+| 시작 | `logout` | CLI 전용 | - |
+| 시작 | `whoami` | CLI 전용 | - |
+| 시작 | `doctor` | CLI 전용 | - |
+| 시작 | `info` | CLI 전용 | - |
+| 찾기·읽기 | `search_pages [<query>] [--limit 1-100] [--parent-id <page_id\|.>] [--kind page\|folder\|group\|row] [--edited-after <시각>] [--edited-before <시각>] [--offset N]` | `search_pages` | `search` |
+| 찾기·읽기 | `list_pages [--parent-id <page_id\|.>] [--limit N] [--offset N]` | `list_pages` | `pages_read` |
+| 찾기·읽기 | `read_page [<page_id\|.>] [--heading <제목 일부> \| --from-block <block_id>] [--to-block <block_id>]` | `read_page` | `pages_read` |
+| 찾기·읽기 | `list_blocks [<page_id\|.>] [--format text\|markdown] [--offset N] [--limit N]` | `list_blocks` | `pages_read` |
+| 찾기·읽기 | `get_blocks <block_id> [<block_id> …] [--format text\|markdown]` | `get_blocks` | `pages_read` |
+| 찾기·읽기 | `get_backlinks [<page_id\|.>]` | `get_backlinks` | `pages_read` |
+| 페이지·블록 쓰기 | `use_page <page_id> \| use_page --clear` | CLI 전용 | `pages_read` |
+| 페이지·블록 쓰기 | `create_page <title> [--parent-id <page_id\|.>] [--markdown <글> \| --file <경로\|->] [--use]` | `create_page` | `pages_write` |
+| 페이지·블록 쓰기 | `append_markdown [<page_id\|.>] (--markdown <글> \| --file <경로\|->)` | `append_markdown` | `pages_write` |
+| 페이지·블록 쓰기 | `insert_markdown [<page_id\|.>] (--markdown <글> \| --file <경로\|->) [--after-id <block_id> \| --before-id <block_id>]` | `insert_markdown` | `pages_write` |
+| 페이지·블록 쓰기 | `add_block <page_id\|부모 block_id\|.> --text <글> [--type text\|to_do\|header\|bulleted_list\|…] [--after-id <block_id> \| --before-id <block_id>]` | CLI 전용 | `pages_write` |
+| 페이지·블록 쓰기 | `update_block_text <block_id\|page_id> --text <새 글> [--expect <읽었던 글> \| --force] [--markdown true]` | `update_block_text` | `pages_write` |
+| 페이지·블록 쓰기 | `replace_in_block <block_id> --before-text <바꿀 글> --replace-text <새 글> [--replace-markdown true] [--force]` | `replace_in_block` | `pages_write` |
+| 페이지·블록 쓰기 | `move_block <block_id> (--after-id <block_id> \| --before-id <block_id> \| --parent-id <block_id\|page_id\|.> [--position end\|start])` | `move_block` | `pages_write` |
+| 페이지·블록 쓰기 | `set_block_type <block_id> --type <text\|header\|sub_header\|sub_sub_header\|bulleted_list\|numbered_list\|to_do\|toggle\|quote\|callout\|code …>` | `set_block_type` | `pages_write` |
+| 페이지·블록 쓰기 | `batch_edit (--edits <JSON 배열> \| --file <경로\|->) [--page-id <page_id\|.>]` | `batch_edit` | `pages_write (delete 항목은 pages_delete)` |
+| 페이지·블록 쓰기 | `check_block <block_id> [--checked true\|false]` | `check_block` | `pages_write` |
+| 페이지·블록 쓰기 | `move_page <page_id\|.> (--parent-id <page_id> \| --root)` | `move_page` | `pages_delete` |
+| 페이지·블록 쓰기 | `delete_block <block_id\|page_id>` | `delete_block` | `pages_delete` |
+| 페이지·블록 쓰기 | `restore_block <block_id>` | `restore_block` | `pages_delete` |
+| 데이터베이스 | `list_databases` | `list_databases` | `databases_read` |
+| 데이터베이스 | `read_database <database_id>` | `read_database` | `databases_read` |
+| 데이터베이스 | `add_database_row <database_id> --title <제목> [--values <JSON 객체>] [--set <속성>=<값> …]` | `add_database_row` | `pages_write` |
+| 데이터베이스 | `update_database_row <row_id> [--title <새 제목>] [--values <JSON 객체>] [--set <속성>=<값> …] [--force]   (값을 null·빈 글로 주면 지움)` | `update_database_row` | `pages_write` |
+| 댓글 | `list_comments [<page_id\|.>] [--unresolved-only true]` | `list_comments` | `comments_read` |
+| 댓글 | `add_comment <page_id\|.> --text <글> [--block-id <block_id>]` | `add_comment` | `comments_write` |
+| 댓글 | `reply_comment <discussion_id> --text <글>` | `reply_comment` | `comments_write` |
+| 댓글 | `resolve_comment <discussion_id> [--resolved true\|false]` | `resolve_comment` | `comments_manage` |
+| 댓글 | `edit_comment <comment_id> --text <새 글>` | `edit_comment` | `comments_manage` |
+| 댓글 | `delete_comment <comment_id>` | `delete_comment` | `comments_manage` |
+| 댓글 | `delete_discussion <discussion_id>` | CLI 전용 | `comments_manage` |
+| 휴지통·페이지 기록 | `list_trash [--limit 1-500] [--offset N]` | `list_trash` | `pages_read` |
+| 휴지통·페이지 기록 | `list_page_history [<page_id\|.>] [--limit 1-500] [--offset N]` | `list_page_history` | `pages_read` |
+| 휴지통·페이지 기록 | `preview_page_history [<page_id\|.>] --snapshot-id <기록 ID> [--max-chars 500-200000]` | `preview_page_history` | `pages_read` |
+| 휴지통·페이지 기록 | `restore_page_history [<page_id\|.>] --snapshot-id <기록 ID>` | `restore_page_history` | `pages_delete` |
+| 변경 알림·파일 | `list_changes [<since>] [--wait-seconds 0-30] [--page-id <page_id\|.>] [--include-own]` | `list_changes` | `pages_read` |
+| 변경 알림·파일 | `watch_changes [--page-id <page_id\|.>] [--count N] [--wait 초] [--include-own]` | CLI 전용 | `pages_read` |
+| 변경 알림·파일 | `upload_file <파일> [--name <표시 이름>]` | CLI 전용 | `pages_write` |
+| 세션 | `session_status` | CLI 전용 | - |
+| 세션 | `session_history [--limit N]` | CLI 전용 | - |
+| 세션 | `session_undo [--steps N]` | CLI 전용 | - |
+| 세션 | `session_clear --yes` | CLI 전용 | - |
 
-자세한 사용법은 `mynotions help`, `mynotions help <묶음>`, `mynotions <명령> --help`로 봅니다.
-
-현재 페이지를 `page use <ID>`로 정해 두면, 페이지 인자를 생략하거나 `.`으로 쓸 수 있습니다.
+- 세션 명령은 로컬에서만 동작합니다. 단, `session_undo`는 되돌리는 작업에 필요한 권한이 있어야 합니다.
+- REST가 없는 도구(`move_block`·`batch_edit`·`list_trash`·페이지 기록·구역 읽기·`--format markdown`·Markdown 서식 쓰기)는 서버의 `/mcp`로 그 MCP 도구를 그대로 부릅니다. 그래서 결과가 MCP와 같습니다.
+- 자세한 사용법은 `mynotions help`, `mynotions help <묶음|명령>`, `mynotions <명령> --help`로 봅니다. `--help --json`은 인자·옵션의 이름·타입·필수 여부와 같은 MCP 도구 이름(`mcp`)을 줍니다.
+- 현재 페이지를 `use_page <page_id>`로 정해 두면, page_id 인자를 생략하거나 `.`으로 쓸 수 있습니다.
 
 ## 덮어쓰기 방지
 
-`block set-text`, `block replace`, `page rename`, `db set`은 서버에 기준 값(`base_title`·`base_properties`)을 함께 보냅니다.
+`update_block_text`(페이지 제목 포함), `replace_in_block`, `update_database_row`는 서버에 기준 값(`base_title`·`base_properties`)을 함께 보냅니다.
 CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부하고, CLI는 종료 코드 5로 끝냅니다.
 이때 `--json`의 `error.latest`에 최신 내용이 담깁니다.
 
@@ -213,7 +226,7 @@ CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부
 - 성공: `{"ok":true,"data":…}`
 - 실패: `{"ok":false,"error":{"code","message","exit","status?","hint?","latest?"}}`
 
-`changes watch --json`은 예외로 JSON Lines를 냅니다. 이벤트마다 한 줄씩 나오고, 마지막 줄이 요약 봉투입니다.
+`watch_changes --json`은 예외로 JSON Lines를 냅니다. 이벤트마다 한 줄씩 나오고, 마지막 줄이 요약 봉투입니다.
 
 | 코드 | 뜻 |
 |---|---|
@@ -230,7 +243,7 @@ CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부
 
 ## 되돌리기
 
-쓰기 명령은 세션 파일에 기록을 남깁니다. 기록은 최근 50개까지 서버별로 따로 관리되며, `session undo`로 되돌립니다.
+쓰기 명령은 세션 파일에 기록을 남깁니다. 기록은 최근 50개까지 서버별로 따로 관리되며, `session_undo`로 되돌립니다. `batch_edit`·`restore_page_history`·댓글 고치기·지우기는 되돌리지 않습니다 (페이지 기록으로).
 
 | 되돌리는 작업 | 되돌리는 방법 |
 |---|---|
@@ -238,7 +251,8 @@ CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부
 | 만들기 | 휴지통으로 옮김 |
 | 지우기 | 휴지통에서 되살림 |
 | 체크 | 이전 상태로 |
-| 이동 | 이전 위치로 |
+| 페이지·블록 옮기기 | 이전 위치로 (블록은 원래 앞 블록 뒤) |
+| 종류 바꾸기 | 이전 종류로 (그사이 또 바뀌었으면 409) |
 | DB 값 | 이전 값으로 |
 | 댓글·답글 | 지움 |
 | 해결 표시 | 이전 상태로 |
@@ -248,8 +262,8 @@ CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부
 ```
 bin/mynotions.js          실행 파일
 src/cli.js                명령 찾기·인자·도움말·REPL
-src/core/                 client(REST·SSE), errors(종료 코드), session, credentials(로그인), richtext, sse
-src/commands/             auth(login·logout·whoami), plugin(sync), pages, blocks, databases, comments, changes(+upload), session
+src/core/                 client(REST·SSE·MCP), errors(종료 코드), session, credentials(로그인), richtext, sse
+src/commands/             auth(login·logout·whoami·doctor), plugin(plugin_sync), pages, blocks, databases, comments, history(휴지통·페이지 기록), changes(+upload_file), session
 src/utils/output.js       사람용 출력 / --json 봉투
 .claude-plugin/           plugin.json(플러그인), marketplace.json(마켓플레이스)
 .mcp.json, hooks/         플러그인의 MCP 연결, SessionStart hook

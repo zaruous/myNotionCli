@@ -26,15 +26,15 @@ export function syncFromPlugin(credentials, env = process.env) {
 
 export default [
   {
-    path: ['plugin', 'sync'],
-    usage: 'plugin sync',
+    path: ['plugin_sync'],
+    usage: 'plugin_sync',
     summary: '(플러그인 hook용) 플러그인 설정의 서버 주소·토큰을 로그인 파일에 맞춘다. 아무것도 출력하지 않는다',
     run: async (ctx) => {
       try {
         const changed = syncFromPlugin(ctx.credentials);
         if (ctx.out.json) ctx.out.ok({ changed });
       } catch (e) {
-        process.stderr.write(`mynotions plugin sync: ${e.message}\n`);
+        process.stderr.write(`mynotions plugin_sync: ${e.message}\n`);
       }
     },
   },

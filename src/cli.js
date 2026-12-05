@@ -11,12 +11,29 @@ import databases from './commands/databases.js';
 import comments from './commands/comments.js';
 import changes from './commands/changes.js';
 import sessionCmds from './commands/session.js';
+import history from './commands/history.js';
 import auth from './commands/auth.js';
 import plugin from './commands/plugin.js';
 import { Credentials, credentialsPath } from './core/credentials.js';
 
-export const VERSION = '0.1.5';
-export const COMMANDS = [...auth, ...plugin, ...pages, ...blocks, ...databases, ...comments, ...changes, ...sessionCmds];
+export const VERSION = '0.2.0';
+// 명령 이름은 서버 MCP 도구 이름 (CLI 전용 명령도 같은 snake_case). 옵션은 서버 필드 > MCP 매개변수 > 예전 CLI 순으로 이름을 맞춘다
+export const COMMANDS = [...auth, ...plugin, ...pages, ...blocks, ...databases, ...comments, ...history, ...changes, ...sessionCmds];
+
+/** 0.1.x 명령 이름 → 새 이름 (알 수 없는 명령일 때 안내) */
+export const RENAMED = {
+  search: 'search_pages', 'page list': 'list_pages', 'page show': 'read_page (블록 목록은 list_blocks)', 'page use': 'use_page',
+  'page create': 'create_page', 'page append': 'append_markdown (--after·--before는 insert_markdown --after-id·--before-id)',
+  'page rename': 'update_block_text <page_id> --text', 'page move': 'move_page', 'page delete': 'delete_block', 'page backlinks': 'get_backlinks',
+  'block list': 'list_blocks', 'block get': 'get_blocks', 'block set-text': 'update_block_text', 'block replace': 'replace_in_block',
+  'block set-type': 'set_block_type', 'block check': 'check_block (--off는 --checked false)', 'block add': 'add_block', 'block delete': 'delete_block',
+  'block restore': 'restore_block', 'db list': 'list_databases', 'db show': 'read_database', 'db add-row': 'add_database_row', 'db set': 'update_database_row',
+  'comment list': 'list_comments (--unresolved는 --unresolved-only true)', 'comment add': 'add_comment', 'comment reply': 'reply_comment',
+  'comment resolve': 'resolve_comment (--reopen은 --resolved false)', 'comment edit': 'edit_comment', 'comment delete': 'delete_comment',
+  'comment delete-thread': 'delete_discussion', 'changes since': 'list_changes', 'changes watch': 'watch_changes', upload: 'upload_file',
+  'session status': 'session_status', 'session history': 'session_history', 'session undo': 'session_undo', 'session clear': 'session_clear',
+  'plugin sync': 'plugin_sync',
+};
 
 /** 모든 명령에 붙일 수 있는 옵션 */
 export const GLOBAL_OPTIONS = {
@@ -36,6 +53,8 @@ const usageOf = (c) => c.usage || c.path.join(' ');
 export function commandSchema(c) {
   return {
     command: c.path.join(' '),
+    // 같은 일을 하는 서버 MCP 도구 (CLI 전용 명령은 null)
+    mcp: c.mcp ?? null,
     usage: usageOf(c),
     summary: c.summary || '',
     ...(c.note ? { note: c.note } : {}),
@@ -96,21 +115,25 @@ export function bindArgs(cmd, positionals) {
   return args;
 }
 
-const GROUPS = [
-  ['시작', ['login', 'logout', 'whoami', 'doctor', 'info', 'search']],
-  ['페이지', ['page']],
-  ['블록', ['block']],
-  ['데이터베이스', ['db']],
-  ['댓글', ['comment']],
-  ['변경 알림·파일', ['changes', 'upload']],
-  ['세션', ['session']],
+export const GROUPS = [
+  ['시작', ['login', 'logout', 'whoami', 'doctor', 'info']],
+  ['찾기·읽기', ['search_pages', 'list_pages', 'read_page', 'list_blocks', 'get_blocks', 'get_backlinks']],
+  ['페이지·블록 쓰기', ['use_page', 'create_page', 'append_markdown', 'insert_markdown', 'add_block', 'update_block_text', 'replace_in_block', 'move_block', 'set_block_type', 'batch_edit', 'check_block', 'move_page', 'delete_block', 'restore_block']],
+  ['데이터베이스', ['list_databases', 'read_database', 'add_database_row', 'update_database_row']],
+  ['댓글', ['list_comments', 'add_comment', 'reply_comment', 'resolve_comment', 'edit_comment', 'delete_comment', 'delete_discussion']],
+  ['휴지통·페이지 기록', ['list_trash', 'list_page_history', 'preview_page_history', 'restore_page_history']],
+  ['변경 알림·파일', ['list_changes', 'watch_changes', 'upload_file']],
+  ['세션', ['session_status', 'session_history', 'session_undo', 'session_clear']],
 ];
 
+const commandLines = (list) => list.map((c) => `  mynotions ${usageOf(c)}\n      ${c.summary || ''}`).join('\n');
+
+/** help [<묶음 이름|명령>] — 묶음 이름(예: 댓글)이나 명령 이름 */
 export function helpText(prefix) {
   if (prefix) {
-    const list = COMMANDS.filter((c) => c.path[0] === prefix);
-    if (!list.length) return null;
-    return list.map((c) => `  mynotions ${usageOf(c)}\n      ${c.summary || ''}`).join('\n');
+    const group = GROUPS.find(([title]) => title === prefix || title.includes(prefix));
+    const list = group ? COMMANDS.filter((c) => group[1].includes(c.path[0])) : COMMANDS.filter((c) => c.path[0] === prefix || c.path[0].includes(prefix));
+    return list.length ? commandLines(list) : null;
   }
   const lines = [
     `mynotions ${VERSION} — My Notions를 명령줄(과 LLM 에이전트)에서 다루는 CLI`,
@@ -121,8 +144,9 @@ export function helpText(prefix) {
   ];
   for (const [title, heads] of GROUPS) {
     lines.push(`${title}:`);
-    for (const c of COMMANDS.filter((x) => heads.includes(x.path[0]))) {
-      lines.push(`  ${usageOf(c)}`, `      ${c.summary || ''}`);
+    for (const name of heads) {
+      const c = COMMANDS.find((x) => x.path[0] === name);
+      if (c) lines.push(`  ${usageOf(c)}`, `      ${c.summary || ''}`);
     }
     lines.push('');
   }
@@ -134,7 +158,10 @@ export function helpText(prefix) {
     '  --json             결과를 {"ok":true,"data":…} / {"ok":false,"error":…} 한 줄 JSON으로',
     '  --session <파일>   세션 파일 (기본 ~/.mynotions/session.json, 환경 변수 MYN_SESSION)',
     '  --timeout <초>     요청 시간 제한 (기본 30)',
-    '  -h, --help         도움말 (명령 뒤에 붙이면 그 명령의 도움말)',
+    '  -h, --help         도움말 (명령 뒤에 붙이면 그 명령의 도움말, --json이면 인자·옵션 구조와 같은 MCP 도구 이름)',
+    '',
+    '이름 규칙: 명령은 서버 MCP 도구 이름과 같고(예: replace_in_block), 옵션은 MCP 매개변수 이름의 _를 -로 바꾼 것(예: --before-text).',
+    '          MCP boolean은 값으로 줍니다(예: --checked false). page_id 인자는 "."(현재 페이지, use_page)로 쓸 수 있습니다.',
     '',
     '종료 코드: 0 성공, 1 오류, 2 사용법, 3 없음(404), 4 인증·권한, 5 충돌(409), 6 잠김(423), 7 네트워크, 8 서버(5xx), 9 잘못된 요청(400·413)',
   );
@@ -156,12 +183,15 @@ export async function run(argv, { env = process.env, stdout = process.stdout, st
       const words = found.words;
       if (words[0] === 'help' || (!words.length && values.help) || !words.length) {
         const text = helpText(words[0] === 'help' ? words[1] : undefined);
-        if (text === null) throw usage(`알 수 없는 명령 묶음: ${words[1]}`);
+        if (text === null) throw usage(`알 수 없는 명령 묶음·명령: ${words[1]}`, `묶음: ${GROUPS.map(([t]) => t).join(', ')}`);
         out.ok(out.json ? { commands: COMMANDS.map(commandSchema) } : text, (t) => t);
         return EXIT.OK;
       }
+      // 0.1.x 이름이면 새 이름을 알려 준다 (명령 이름을 MCP 도구 이름으로 바꿨다)
+      const old = RENAMED[words.slice(0, 2).join(' ')] || RENAMED[words[0]];
+      if (old) throw usage(`명령 이름이 바뀌었습니다: ${words.slice(0, RENAMED[words.slice(0, 2).join(' ')] ? 2 : 1).join(' ')} → ${old}`, '명령 이름은 서버 MCP 도구 이름과 같습니다. `mynotions help`로 목록을 보세요');
       const sub = helpText(words[0]);
-      throw usage(`알 수 없는 명령: ${words.join(' ')}`, sub ? `이 묶음의 명령:\n${sub}` : '`mynotions help`로 명령 목록을 보세요');
+      throw usage(`알 수 없는 명령: ${words.join(' ')}`, sub ? `비슷한 명령:\n${sub}` : '`mynotions help`로 명령 목록을 보세요');
     }
     const { cmd, rest } = found;
     let parsed;

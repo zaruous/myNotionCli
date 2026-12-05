@@ -18,11 +18,26 @@ export function intOpt(value, name, { min = 0, max = Infinity, def } = {}) {
   return n;
 }
 
-/** 페이지 인자: 생략하거나 "."이면 현재 페이지(`page use`) */
+/** MCP의 boolean 매개변수 (--checked true|false 처럼 값으로 받는다). 없으면 기본값 */
+export function boolOpt(value, name, def) {
+  if (value === undefined) return def;
+  if (/^(true|1|yes|y|on)$/i.test(value)) return true;
+  if (/^(false|0|no|n|off)$/i.test(value)) return false;
+  throw usage(`--${name}는 true 또는 false입니다: ${value}`);
+}
+
+/** 꼭 줘야 하는 옵션 */
+export function needOpt(opts, name) {
+  const v = opts[name];
+  if (v === undefined || v === '') throw usage(`--${name}가 필요합니다`);
+  return v;
+}
+
+/** 페이지 인자: 생략하거나 "."이면 현재 페이지(`use_page`) */
 export function pageOf(ctx, value) {
   const v = value === undefined || value === '.' ? ctx.session.data.currentPage : value;
-  if (!v) throw usage('페이지 ID를 주세요', '`page use <ID>`로 현재 페이지를 정하면 생략하거나 "."로 쓸 수 있습니다');
-  return needId(v, '페이지 ID');
+  if (!v) throw usage('page_id를 주세요', '`use_page <page_id>`로 현재 페이지를 정하면 생략하거나 "."로 쓸 수 있습니다');
+  return needId(v, 'page_id');
 }
 
 export async function readStdin() {

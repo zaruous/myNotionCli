@@ -30,7 +30,7 @@ export class Output {
     }
   }
 
-  /** 스트림 이벤트 한 줄 (changes watch). --json이면 JSON Lines */
+  /** 스트림 이벤트 한 줄 (watch_changes). --json이면 JSON Lines */
   event(obj, human) {
     if (this.json) this.write(obj);
     else this.line(human ? human(obj) : JSON.stringify(obj));
