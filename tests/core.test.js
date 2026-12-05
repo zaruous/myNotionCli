@@ -26,6 +26,22 @@ test('리치 텍스트 변환', () => {
     summarizeBlock({ id: ID, type: 'to_do', parent_id: 'p', alive: false, properties: { title: [['x']], checked: [['Yes']] } }),
     { id: ID, type: 'to_do', text: 'x', parent_id: 'p', checked: true, alive: false },
   );
+  assert.deepEqual(
+    summarizeBlock({ id: ID, type: 'table_row', properties: { c10: [['뒤']], c2: [['앞', [['b']]]] } }),
+    { id: ID, type: 'table_row', text: '앞 | 뒤', cells: { c2: '앞', c10: '뒤' } },
+  );
+  assert.deepEqual(
+    summarizeBlock({ id: ID, type: 'image', properties: { source: [['/uploads/a.png']], caption: [['조감도']] } }),
+    { id: ID, type: 'image', text: '조감도 (/uploads/a.png)', source: '/uploads/a.png', caption: '조감도' },
+  );
+  assert.deepEqual(
+    summarizeBlock({ id: ID, type: 'code', properties: { title: [['let x = 1;']], language: [['rust']] } }),
+    { id: ID, type: 'code', text: 'let x = 1;', language: 'rust' },
+  );
+  assert.deepEqual(
+    summarizeBlock({ id: ID, type: 'bookmark', properties: { link: [['https://example.com']] } }),
+    { id: ID, type: 'bookmark', text: 'https://example.com', url: 'https://example.com' },
+  );
   assert.ok(isUuid(ID));
   assert.ok(!isUuid('abc'));
 });
@@ -136,6 +152,11 @@ test('run: 사용법 오류는 종료 코드 2와 JSON 오류', async () => {
   assert.equal(JSON.parse(out.text).error.code, 'usage');
   const out2 = sink();
   assert.equal(await run(['block', 'list', '--bogus', '--json'], { stdout: out2, stderr: sink(), env: {} }), EXIT.USAGE);
+  const noSession = { MYN_SESSION: path.join(os.tmpdir(), 'myn-none.json') };
+  assert.equal(await run(['changes', 'watch', '--count', '0', '--json'], { stdout: sink(), stderr: sink(), env: noSession }), EXIT.USAGE);
+  assert.equal(await run(['changes', 'watch', '--wait', '10s', '--json'], { stdout: sink(), stderr: sink(), env: noSession }), EXIT.USAGE);
+  assert.equal(await run(['changes', 'since', '--page', '.', '--json'], { stdout: sink(), stderr: sink(), env: noSession }), EXIT.USAGE);
+  assert.equal(await run(['db', 'set', ID, '--json'], { stdout: sink(), stderr: sink(), env: noSession }), EXIT.USAGE);
 });
 
 test('run: 가짜 서버로 409 충돌 → 종료 코드 5와 최신 내용', async () => {
@@ -209,4 +230,40 @@ test('플러그인: 설정 → 로그인 파일 동기화 (바뀔 때만 저장)
   const { VERSION } = await import('../src/cli.js');
   assert.equal(plug.version, pkg.version, 'plugin.json과 package.json 버전');
   assert.equal(VERSION, pkg.version, 'cli.js VERSION');
+});
+
+test('db set: --title·--set 동시 수정, base_title·base_properties 전송, undo 충돌 검사', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-'));
+  const env = { MYN_SESSION: path.join(dir, 's.json'), MYN_CREDENTIALS: path.join(dir, 'c.json') };
+  const patches = [];
+  const fetchImpl = async (url, init) => {
+    if (init.method === 'GET') {
+      return Response.json({
+        page: { id: ID, type: 'page', properties: { title: [['원래 제목']], s1: [['o1']] } },
+        collection: { format: { collection_schema: { title: { name: '이름', type: 'title' }, s1: { name: '상태', type: 'select', options: [{ id: 'o1', value: '진행' }, { id: 'o2', value: '완료' }] } } } },
+        descendants: [],
+      });
+    }
+    patches.push(JSON.parse(init.body));
+    return Response.json({ id: ID });
+  };
+  const out = sink();
+  assert.equal(await run(['db', 'set', ID, '--title', '새 제목', '--set', '상태=완료', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl }), EXIT.OK);
+  assert.equal(JSON.parse(out.text).data.changed, 2);
+  assert.deepEqual(patches[0], {
+    title: [['새 제목']],
+    base_title: [['원래 제목']],
+    properties: { s1: [['o2']] },
+    base_properties: { s1: [['o1']] },
+  });
+  assert.equal(await run(['session', 'undo', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl }), EXIT.OK);
+  assert.deepEqual(patches[1], {
+    title: [['원래 제목']],
+    base_title: [['새 제목']],
+    properties: { s1: [['o1']] },
+    base_properties: { s1: [['o2']] },
+  });
+  assert.equal(await run(['db', 'set', ID, '--title', '강제 제목', '--force', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl }), EXIT.OK);
+  assert.deepEqual(patches[2], { title: [['강제 제목']] });
+  fs.rmSync(dir, { recursive: true, force: true });
 });

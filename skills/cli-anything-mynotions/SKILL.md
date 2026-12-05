@@ -129,9 +129,9 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
   ```bash
   mynotions db add-row <DB ID> --title "행 제목" --set "상태=진행" --set "완료=true" --json
   ```
-- 값 바꾸기
+- 값·제목 바꾸기 (그사이 바뀌었으면 409, 덮어쓰기는 `--force`)
   ```bash
-  mynotions db set <행ID> --set "상태=완료" --json
+  mynotions db set <행ID> --title "새 제목" --set "상태=완료" --json
   ```
 - 속성은 이름으로, 선택지도 이름으로 씁니다. 다중 선택은 쉼표로 구분합니다. 수식(formula)이나 롤업(rollup) 값은 쓸 수 없습니다.
 
@@ -153,12 +153,12 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 
 - 마지막으로 본 뒤 사용자가 바꾼 것만 확인하려면 다음을 실행합니다. CLI 자신이 바꾼 것은 걸러집니다.
   ```bash
-  mynotions changes since --page <페이지ID> --json
+  mynotions changes since --page . --json
   ```
   처음 한 번은 기준 번호만 기억합니다. 결과에 `reset: true`가 있으면 페이지를 다시 읽으세요.
 - 사용자가 고칠 때까지 기다리려면 다음을 실행합니다.
   ```bash
-  mynotions changes watch --page <페이지ID> --count 1 --wait 300 --json
+  mynotions changes watch --page . --count 1 --wait 300 --json
   ```
   - 출력은 이벤트마다 한 줄씩 나오고, 마지막 줄이 `{"ok":true,"data":{received,timed_out,seq}}`입니다.
   - 알림에는 무엇이 바뀌었는지만 담겨 있으므로, 받은 뒤 해당 블록을 `block get`으로 다시 읽습니다.

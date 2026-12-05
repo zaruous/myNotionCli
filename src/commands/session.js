@@ -22,9 +22,19 @@ export async function undoOne(ctx, op) {
     case 'move':
       await c.post(`/api/pages/${op.id}/move`, { parent_id: op.before });
       return '원래 자리로 옮겼습니다';
-    case 'props':
-      await c.patch(`/api/blocks/${op.id}`, { properties: op.before });
+    case 'props': {
+      const patch = {};
+      if (op.before && Object.keys(op.before).length) {
+        patch.properties = op.before;
+        if (op.after) patch.base_properties = op.after;
+      }
+      if (op.before_title !== undefined) {
+        patch.title = op.before_title;
+        if (op.after_title !== undefined) patch.base_title = op.after_title;
+      }
+      await c.patch(`/api/blocks/${op.id}`, patch);
       return '값을 되돌렸습니다';
+    }
     case 'comment_add':
       await c.del(`/api/discussions/${op.id}`);
       return '단 댓글 토론을 지웠습니다';

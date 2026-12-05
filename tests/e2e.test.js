@@ -165,6 +165,87 @@ test('changes watch: 외부 편집을 기다렸다 받는다', { skip }, async (
   assert.equal(lines.at(-1).data.received, 1);
 });
 
+test('표·이미지 요약 및 changes --page .(중첩 표 행 편집 감지·다른 페이지 제외)', { skip }, async () => {
+  const appended = ok(cli('page', 'append', '.', '--markdown', '| 항목 | 값 |\n|---|---|\n| 사과 | 10 |\n\n![샘플](/uploads/sample.png)'));
+  assert.ok(appended.blocks.length >= 2);
+  const listed = ok(cli('block', 'list', '.')).blocks;
+  const row = listed.find((b) => b.type === 'table_row' && b.text === '사과 | 10');
+  const img = listed.find((b) => b.type === 'image');
+  assert.ok(row && Object.values(row.cells).includes('사과'), JSON.stringify(listed));
+  assert.equal(img?.source, '/uploads/sample.png');
+  assert.equal(img?.caption, '샘플');
+
+  const other = ok(cli('page', 'create', '다른 페이지', '--markdown', '무관한 글'));
+  const otherBlock = ok(cli('block', 'list', other.id)).blocks[0];
+  ok(cli('changes', 'since', '--page', '.')); // 기준 갱신
+
+  const colKey = Object.keys(row.cells)[0];
+  await fetch(`${base}/api/blocks/${otherBlock.id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ title: [['다른 페이지 수정']] }),
+  });
+  await fetch(`${base}/api/blocks/${row.id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ properties: { [colKey]: [['배']] } }),
+  });
+  const since = ok(cli('changes', 'since', '--page', '.'));
+  assert.ok(since.changes.some((c) => c.block === row.id), JSON.stringify(since));
+  assert.ok(since.changes.every((c) => c.block !== otherBlock.id), JSON.stringify(since));
+
+  const child = spawn(process.execPath, [bin, 'changes', 'watch', '--page', '.', '--count', '1', '--wait', '10', '--server', base, '--json'], {
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '' },
+  });
+  let out = '';
+  child.stdout.on('data', (c) => { out += c; });
+  const done = new Promise((r) => child.on('close', r));
+  await new Promise((r) => setTimeout(r, 800));
+  await fetch(`${base}/api/blocks/${row.id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ properties: { [colKey]: [['포도']] } }),
+  });
+  assert.equal(await done, 0, out);
+  const events = out.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(events[0].block, row.id);
+});
+
+test('db: 행 추가, --title·--set 수정, undo 복원 및 외부 편집 409 충돌', { skip }, async () => {
+  const created = await fetch(`${base}/api/pages/${pageId}/blocks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'collection_view',
+      title: [['작업 DB']],
+      format: {
+        collection_schema: {
+          title: { name: '이름', type: 'title' },
+          s1: { name: '상태', type: 'select', options: [{ id: 'o1', value: '진행' }, { id: 'o2', value: '완료' }] },
+        },
+        collection_views: [{ id: 'v1', type: 'table', name: '표' }],
+      },
+    }),
+  }).then((r) => r.json());
+  assert.ok(ok(cli('db', 'list')).some((d) => d.id === created.id));
+
+  const row = ok(cli('db', 'add-row', created.id, '--title', '첫 작업', '--set', '상태=진행'));
+  assert.equal(cli('db', 'set', row.id, '--set', '이름=틀린방식').code, 2);
+  ok(cli('db', 'set', row.id, '--title', '고친 작업', '--set', '상태=완료'));
+
+  let shown = ok(cli('db', 'show', created.id));
+  assert.deepEqual(shown.rows[0].values, { 이름: '고친 작업', 상태: '완료' });
+
+  ok(cli('session', 'undo'));
+  shown = ok(cli('db', 'show', created.id));
+  assert.deepEqual(shown.rows[0].values, { 이름: '첫 작업', 상태: '진행' });
+
+  // 다시 고친 뒤 외부에서 값을 바꾸면 undo가 base_properties 불일치로 409(종료 5)로 멈춰 덮어쓰지 않는다
+  ok(cli('db', 'set', row.id, '--set', '상태=완료'));
+  await fetch(`${base}/api/blocks/${row.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' },
+    body: JSON.stringify({ properties: { s1: [['o1']] } }),
+  });
+  const conflict = cli('session', 'undo');
+  assert.equal(conflict.code, 5);
+  assert.equal(conflict.body.error.code, 'conflict');
+});
+
 test('upload: 주소와 Markdown 조각', { skip }, () => {
   const f = path.join(tmp, 'note.txt');
   fs.writeFileSync(f, '안녕');
