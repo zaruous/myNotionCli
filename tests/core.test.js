@@ -482,3 +482,34 @@ test('MCP 도구 오류: {message, results} JSON 오류를 풀고, 404 글은 �
   assert.equal(await run(['batch_edit', '--edits', 'not json', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl: reply('') }), EXIT.USAGE);
   assert.equal(await run(['check_block', ID, '--checked', 'maybe', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl: reply('') }), EXIT.USAGE);
 });
+
+test('새 버전 알림: 하루 한 번 확인, 같은 버전은 하루 한 번만 알림, 끄기·실패는 조용히', async () => {
+  const { checkForUpdate, newer, DAY_MS, howToUpdate } = await import('../src/core/update.js');
+  assert.ok(newer('0.2.1', '0.2.0') && newer('0.10.0', '0.9.9') && !newer('0.2.0', '0.2.0') && !newer('0.1.9', '0.2.0'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-'));
+  const env = { MYN_UPDATE_STATE: path.join(dir, 'update.json'), MYN_UPDATE_URL: 'http://fake/package.json' };
+  let calls = 0;
+  let latest = '0.3.0';
+  const fetchImpl = async (url) => { calls += 1; assert.equal(url, env.MYN_UPDATE_URL); return Response.json({ version: latest }); };
+  const t0 = Date.UTC(2026, 11, 5);
+  const check = (now, extra = {}) => checkForUpdate({ current: '0.2.0', env: { ...env, ...extra }, fetchImpl, now, root: dir });
+  const first = await check(t0);
+  assert.match(first, /새 버전 0\.3\.0이 있습니다 \(지금 0\.2\.0\)/);
+  assert.equal(await check(t0 + 1000), null, '같은 버전은 다시 알리지 않는다 (세션에 한 번)');
+  assert.equal(calls, 1, '하루 안에는 다시 확인하지 않는다');
+  assert.match(await check(t0 + DAY_MS + 1), /0\.3\.0/, '하루가 지나면 한 번 더');
+  assert.equal(calls, 2);
+  latest = '0.3.1';
+  assert.match(await check(t0 + 2 * DAY_MS + 2), /0\.3\.1/, '더 새 버전은 바로 알린다');
+  assert.equal(await check(t0 + 3 * DAY_MS + 3, { MYN_NO_UPDATE_CHECK: '1' }), null, '끄기');
+  // 최신이면 알리지 않는다, 네트워크 실패는 조용히
+  latest = '0.2.0';
+  assert.equal(await checkForUpdate({ current: '0.2.0', env: { ...env, MYN_UPDATE_STATE: path.join(dir, 'u2.json') }, fetchImpl, now: t0 }), null);
+  const boom = async () => { throw new Error('offline'); };
+  assert.equal(await checkForUpdate({ current: '0.2.0', env: { ...env, MYN_UPDATE_STATE: path.join(dir, 'u3.json') }, fetchImpl: boom, now: t0 }), null);
+  assert.ok(!fs.existsSync(path.join(dir, 'u3.json')), '실패하면 확인 시각을 남기지 않아 다음에 다시 확인');
+  // 설치 방식별 안내
+  assert.match(howToUpdate('C:/Users/x/.claude/plugins/cache/mynotions'), /\/plugin/);
+  assert.match(howToUpdate(dir), /github\.com\/zaruous\/myNotionCli/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

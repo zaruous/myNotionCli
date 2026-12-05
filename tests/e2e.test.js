@@ -59,7 +59,7 @@ after(() => {
 function cli(...args) {
   const r = spawnSync(process.execPath, [bin, ...args, '--server', base, '--json'], {
     encoding: 'utf8',
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_SERVER: '' },
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_SERVER: '', MYN_NO_UPDATE_CHECK: '1' },
   });
   const first = r.stdout.trim().split('\n').at(-1);
   let body = null;
@@ -151,7 +151,7 @@ test('changes since: 다른 곳(사용자 화면)의 변경만 보인다', { ski
 test('changes watch: 외부 편집을 기다렸다 받는다', { skip }, async () => {
   const para = blocks.find((b) => b.type === 'text');
   const child = spawn(process.execPath, [bin, 'watch_changes', '--count', '1', '--wait', '10', '--server', base, '--json'], {
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '' },
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
   });
   let out = '';
   child.stdout.on('data', (c) => { out += c; });
@@ -193,7 +193,7 @@ test('표·이미지 요약 및 changes --page .(중첩 표 행 편집 감지·�
   assert.ok(since.changes.every((c) => c.block !== otherBlock.id), JSON.stringify(since));
 
   const child = spawn(process.execPath, [bin, 'watch_changes', '--page-id', '.', '--count', '1', '--wait', '10', '--server', base, '--json'], {
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '' },
+    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
   });
   let out = '';
   child.stdout.on('data', (c) => { out += c; });
@@ -430,7 +430,7 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
   }), 700);
   const waited = await new Promise((resolve) => {
     const proc = spawn(process.execPath, [bin, 'list_changes', '--wait-seconds', '10', '--server', base, '--json'], {
-      env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '' },
+      env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
     });
     let out = '';
     proc.stdout.on('data', (d) => { out += d; });

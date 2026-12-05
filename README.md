@@ -210,6 +210,15 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 - 자세한 사용법은 `mynotions help`, `mynotions help <묶음|명령>`, `mynotions <명령> --help`로 봅니다. `--help --json`은 인자·옵션의 이름·타입·필수 여부와 같은 MCP 도구 이름(`mcp`)을 줍니다.
 - 현재 페이지를 `use_page <page_id>`로 정해 두면, page_id 인자를 생략하거나 `.`으로 쓸 수 있습니다.
 
+## 새 버전 알림
+
+CLI는 하루 한 번 GitHub의 `package.json` 버전을 확인합니다. 새 버전이 있으면 그 버전에 대해 **처음 실행된 명령 한 번만** stderr로 한 줄 알립니다(같은 버전은 하루에 한 번). 대화형 REPL은 시작할 때 알립니다.
+
+- 자동으로 설치하지 않습니다. 설치 방식(Claude 플러그인·Codex·git 저장소)에 맞는 업데이트 방법만 안내합니다.
+- `--json` 결과와 종료 코드는 그대로입니다. 확인은 명령과 동시에 하고 최대 1.5초만 기다리며, 오프라인이면 조용히 넘어갑니다.
+- 보내는 요청은 공개 저장소의 `package.json`을 읽는 GET 하나뿐입니다 (토큰·사용자 정보 없음).
+- 끄기: `MYN_NO_UPDATE_CHECK=1`. 상태 파일: `~/.mynotions/update.json` (`MYN_UPDATE_STATE`로 바꿈). 플러그인 hook(`plugin_sync`)에서는 확인하지 않습니다.
+
 ## 덮어쓰기 방지
 
 `update_block_text`(페이지 제목 포함), `replace_in_block`, `update_database_row`는 서버에 기준 값(`base_title`·`base_properties`)을 함께 보냅니다.

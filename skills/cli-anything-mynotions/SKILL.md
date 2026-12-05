@@ -23,6 +23,7 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
   - 없거나 무효(종료 코드 4)면 사용자에게 `/plugin configure mynotions@mynotions-tools`나 `mynotions login`을 부탁합니다.
   - 연결·인증이 안 되면 `mynotions doctor --json`으로 원인을 나눕니다. 원인은 `data.problems[].cause`에 `network`·`missing_token`·`invalid_token`·`forbidden`·`feature_denied` 중 하나로 나옵니다.
   - 토큰을 명령줄·출력·파일에 직접 옮겨 적지 마세요.
+- 명령 출력의 stderr에 `ℹ mynotions 새 버전 …`이 나오면 사용자에게 한 번 알립니다. 업데이트는 사용자가 합니다 (CLI는 자동 설치하지 않음). 결과(`--json`)는 그대로 쓰면 됩니다.
 - **항상 `--json`을 붙입니다.** 결과는 한 줄입니다: `{"ok":true,"data":…}` 또는 `{"ok":false,"error":{code,message,exit,hint?,latest?,…}}`.
 
 ## 종료 코드별 대응

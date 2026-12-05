@@ -33,6 +33,7 @@ npm run test:e2e     # E2E만
 | `--help --json` (#6) | `args`(필수·가변)·`options`(타입·다중)·`global_options`·`note`, `help --json` 전체 |
 | `doctor` (#1) | 로컬(필요 없음), 인증 정보 없음, 401, 403 전부(원인 미확정)·일부(기능 묶음), 시간 초과 → 종료 0·4·7, 토큰 값 미노출 |
 | `create_page` 실패 (#1) | 본문 저장 실패 시 `error.page_id`·`stage`, 되돌리기 기록 유지 |
+| 새 버전 알림 | 버전 비교, 하루 한 번 확인, 같은 버전은 하루 한 번만 알림, 더 새 버전은 바로, `MYN_NO_UPDATE_CHECK` 끄기, 최신·네트워크 실패는 조용히(실패는 확인 시각 미기록), 설치 방식별 안내. E2E는 `MYN_NO_UPDATE_CHECK=1`로 끔 |
 | 이름 맞추기 (0.2.0) | 서버 MCP 도구 33개마다 같은 이름의 명령, 모든 매개변수가 위치 인자나 `--옵션`(_ → -)으로 있음. 예전 이름은 새 이름 안내(종료 2) |
 | `move_block` + undo | 옮길 곳 하나만·`--position`은 `--parent-id`와, MCP `move_block` 인자, 원래 앞 블록 뒤로 되돌리기 |
 | MCP 도구 오류 | `{message, results}` JSON 오류 풀기(종료 9, `error.results`), "not found" → 종료 3, 잘못된 `--edits` JSON·`--checked` 값 → 종료 2 |
@@ -72,8 +73,8 @@ npm run test:e2e     # E2E만
 ## 최근 결과 (2026-12-05, Windows, Node, v0.2.0)
 
 ```
-ℹ tests 42
-ℹ pass 42
+ℹ tests 43
+ℹ pass 43
 ℹ fail 0
 ```
 
