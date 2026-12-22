@@ -1,6 +1,6 @@
 // 명령들이 함께 쓰는 도우미
 import fs from 'node:fs';
-import { usage } from '../core/errors.js';
+import { conflict, usage } from '../core/errors.js';
 import { isUuid } from '../core/richtext.js';
 
 export function needId(value, what = 'ID') {
@@ -33,6 +33,28 @@ export function needOpt(opts, name) {
   return v;
 }
 
+/** 고치는 명령의 이전 값·새 값 옵션. 예전 이름은 cli.js가 새 이름으로 옮긴다 (alias_of) */
+export const oldNew = (aliases = {}) => ({
+  'old-value': { type: 'string', required: true },
+  'new-value': { type: 'string', required: true },
+  ...Object.fromEntries(Object.entries(aliases).map(([name, of]) => [name, { type: 'string', alias_of: of }])),
+});
+
+/** 새 값: 빈 글도 값이다 (비우기) */
+export function needNew(opts) {
+  if (opts['new-value'] === undefined) throw usage('--new-value(새 값)가 필요합니다');
+  return opts['new-value'];
+}
+
+/** 이전 값이 없을 때의 오류. 지금 값으로 몰래 채우지 않고, 지금 값을 알려 주기만 한다 */
+export const missingOld = (details, where = '지금 값(error.current)을') => usage('--old-value(바꾸기 전 지금 값)가 없어 바꾸지 않았습니다', `${where} 확인하고 --old-value로 함께 다시 보내세요`, details);
+
+/** 이전 값과 지금 값을 비교한다. 없거나 다르면 바꾸지 않고 지금 값을 담아 멈춘다 */
+export function checkOld(old, current, details = {}) {
+  if (old === undefined) throw missingOld({ current, ...details });
+  if (old !== current) throw conflict('이전 값(--old-value)이 지금 값과 달라 바꾸지 않았습니다', { current, ...details });
+}
+
 /** 페이지 인자: 생략하거나 "."이면 현재 페이지(`use_page`) */
 export function pageOf(ctx, value) {
   const v = value === undefined || value === '.' ? ctx.session.data.currentPage : value;
@@ -56,6 +78,16 @@ export async function readMarkdown(opts) {
 
 /** 블록(또는 페이지) 하나와 그 하위: GET /api/pages/:id 는 블록 ID도 받는다 (page = 그 블록) */
 export const readNode = (ctx, id) => ctx.client.get(`/api/pages/${id}?blocks=false`);
+
+/** 블록을 고친다. 저장할 때 서버가 409로 막으면 지금 블록에서 비교한 값(currentOf)을 골라 error.current로 알려 준다 */
+export async function patchBlock(ctx, id, body, currentOf) {
+  try {
+    return await ctx.client.patch(`/api/blocks/${id}`, body);
+  } catch (e) {
+    if (e.block) e.details = { current: currentOf(e.block), ...e.details };
+    throw e;
+  }
+}
 
 /** 되돌리기 기록 */
 export function record(ctx, op) {

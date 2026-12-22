@@ -75,7 +75,7 @@ codex plugin marketplace remove mynotions-tools
 
 **릴리스할 때 (관리자):**
 
-1. `package.json`, `.claude-plugin/plugin.json`, `src/cli.js`의 `VERSION`을 함께 올립니다. 테스트가 세 값이 같은지 확인합니다.
+1. `package.json`, `.claude-plugin/plugin.json`, `plugin.json`, `src/cli.js`의 `VERSION`을 함께 올립니다. 테스트가 네 값이 같은지 확인합니다.
 2. `claude plugin validate --strict .`를 실행합니다.
 3. 푸시합니다.
 
@@ -149,9 +149,9 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 
 ## 명령
 
-**이름 규칙 (0.2.0부터):** CLI 명령 이름은 서버 MCP 도구 이름과 같습니다 (예: `replace_in_block`, `read_page`). 옵션은 MCP 매개변수 이름의 `_`를 `-`로 바꾼 것입니다 (예: `before_text` → `--before-text`). 서버 REST 필드에 같은 뜻의 이름이 있으면 그 이름을 먼저 따릅니다 (`parent_id`·`after_id`·`edited_after`·`snapshot_id` 등).
+**이름 규칙 (0.2.0부터):** CLI 명령 이름은 서버 MCP 도구 이름과 같습니다 (예: `replace_in_block`, `read_page`). 옵션은 MCP 매개변수 이름의 `_`를 `-`로 바꾼 것입니다 (예: `parent_id` → `--parent-id`, `oldValue` → `--old-value`). 서버 REST 필드에 같은 뜻의 이름이 있으면 그 이름을 먼저 따릅니다 (`parent_id`·`after_id`·`edited_after`·`snapshot_id` 등).
 - 대상 ID 하나는 위치 인자로 받습니다. `page_id`는 `.`(현재 페이지)로 쓸 수 있습니다.
-- MCP의 boolean은 값으로 줍니다 (`--checked false`, `--markdown true`).
+- MCP의 boolean은 값으로 줍니다 (`--new-value false`, `--markdown true`).
 - MCP에 없는 기능은 같은 snake_case 규칙의 CLI 전용 명령입니다 (`use_page`, `watch_changes`, `upload_file`, `session_undo` …).
 - 예전 이름(`page show` 등)을 쓰면 새 이름을 알려 주고 종료 코드 2로 끝납니다.
 
@@ -173,26 +173,26 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 | 페이지·블록 쓰기 | `append_markdown [<page_id\|.>] (--markdown <글> \| --file <경로\|->)` | `append_markdown` | `pages_write` |
 | 페이지·블록 쓰기 | `insert_markdown [<page_id\|.>] (--markdown <글> \| --file <경로\|->) [--after-id <block_id> \| --before-id <block_id>]` | `insert_markdown` | `pages_write` |
 | 페이지·블록 쓰기 | `add_block <page_id\|부모 block_id\|.> --text <글> [--type text\|to_do\|header\|bulleted_list\|…] [--after-id <block_id> \| --before-id <block_id>]` | CLI 전용 | `pages_write` |
-| 페이지·블록 쓰기 | `update_block_text <block_id\|page_id> --text <새 글> [--expect <읽었던 글> \| --force] [--markdown true]` | `update_block_text` | `pages_write` |
-| 페이지·블록 쓰기 | `replace_in_block <block_id> --before-text <바꿀 글> --replace-text <새 글> [--replace-markdown true] [--force]` | `replace_in_block` | `pages_write` |
+| 페이지·블록 쓰기 | `update_block_text <block_id\|page_id> --old-value <지금 글 전체> --new-value <새 글> [--markdown true]` | `update_block_text` | `pages_write` |
+| 페이지·블록 쓰기 | `replace_in_block <block_id> --old-value <바꿀 부분의 지금 글> --new-value <새 글> [--replace-markdown true]` | `replace_in_block` | `pages_write` |
 | 페이지·블록 쓰기 | `move_block <block_id> (--after-id <block_id> \| --before-id <block_id> \| --parent-id <block_id\|page_id\|.> [--position end\|start])` | `move_block` | `pages_write` |
-| 페이지·블록 쓰기 | `set_block_type <block_id> --type <text\|header\|sub_header\|sub_sub_header\|bulleted_list\|numbered_list\|to_do\|toggle\|quote\|callout\|code …>` | `set_block_type` | `pages_write` |
+| 페이지·블록 쓰기 | `set_block_type <block_id> --old-value <지금 종류> --new-value <text\|header\|sub_header\|sub_sub_header\|bulleted_list\|numbered_list\|to_do\|toggle\|quote\|callout\|code …>` | `set_block_type` | `pages_write` |
 | 페이지·블록 쓰기 | `batch_edit (--edits <JSON 배열> \| --file <경로\|->) [--page-id <page_id\|.>]` | `batch_edit` | `pages_write (delete 항목은 pages_delete)` |
-| 페이지·블록 쓰기 | `check_block <block_id> [--checked true\|false]` | `check_block` | `pages_write` |
+| 페이지·블록 쓰기 | `check_block <block_id> --old-value <true\|false> --new-value <true\|false>` | `check_block` | `pages_write` |
 | 페이지·블록 쓰기 | `move_page <page_id\|.> (--parent-id <page_id> \| --root)` | `move_page` | `pages_delete` |
 | 페이지·블록 쓰기 | `delete_block <block_id\|page_id>` | `delete_block` | `pages_delete` |
 | 페이지·블록 쓰기 | `restore_block <block_id>` | `restore_block` | `pages_delete` |
 | 데이터베이스 | `list_databases` | `list_databases` | `databases_read` |
 | 데이터베이스 | `read_database <database_id>` | `read_database` | `databases_read` |
 | 데이터베이스 | `add_database_row <database_id> --title <제목> [--values <JSON 객체>] [--set <속성>=<값> …]` | `add_database_row` | `pages_write` |
-| 데이터베이스 | `update_database_row <row_id> [--title <새 제목>] [--values <JSON 객체>] [--set <속성>=<값> …] [--force]   (값을 null·빈 글로 주면 지움)` | `update_database_row` | `pages_write` |
+| 데이터베이스 | `update_database_row <row_id> --old-value <JSON 객체> --new-value <JSON 객체> [--title <새 제목>] [--set <속성>=<새 값> …]   (새 값을 null·빈 글로 주면 지움)` | `update_database_row` | `pages_write` |
 | 댓글 | `list_comments [<page_id\|.>] [--unresolved-only true]` | `list_comments` | `comments_read` |
 | 댓글 | `add_comment <page_id\|.> --text <글> [--block-id <block_id>]` | `add_comment` | `comments_write` |
 | 댓글 | `reply_comment <discussion_id> --text <글>` | `reply_comment` | `comments_write` |
-| 댓글 | `resolve_comment <discussion_id> [--resolved true\|false]` | `resolve_comment` | `comments_manage` |
-| 댓글 | `edit_comment <comment_id> --text <새 글>` | `edit_comment` | `comments_manage` |
-| 댓글 | `delete_comment <comment_id>` | `delete_comment` | `comments_manage` |
-| 댓글 | `delete_discussion <discussion_id>` | CLI 전용 | `comments_manage` |
+| 댓글 | `resolve_comment <discussion_id> --old-value <true\|false> --new-value <true\|false>` | `resolve_comment` | `comments_manage (v0.1.92까지의 서버는 comments_read도)` |
+| 댓글 | `edit_comment <comment_id> --old-value <지금 글 전체> --new-value <새 글> [--discussion-id <discussion_id> \| --page-id <page_id\|.>]` | `edit_comment` | `comments_manage (v0.1.92까지의 서버는 comments_read도)` |
+| 댓글 | `delete_comment <comment_id> --old-value <지금 글 전체> [--discussion-id <discussion_id> \| --page-id <page_id\|.>]` | `delete_comment` | `comments_manage (v0.1.92까지의 서버는 comments_read도)` |
+| 댓글 | `delete_discussion <discussion_id> --old-value <지금 댓글 글의 JSON 배열>` | CLI 전용 | `comments_manage`, `comments_read` |
 | 휴지통·페이지 기록 | `list_trash [--limit 1-500] [--offset N]` | `list_trash` | `pages_read` |
 | 휴지통·페이지 기록 | `list_page_history [<page_id\|.>] [--limit 1-500] [--offset N]` | `list_page_history` | `pages_read` |
 | 휴지통·페이지 기록 | `preview_page_history [<page_id\|.>] --snapshot-id <기록 ID> [--max-chars 500-200000]` | `preview_page_history` | `pages_read` |
@@ -222,21 +222,50 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 - 끄기: `MYN_NO_UPDATE_CHECK=1`. 상태 파일 위치는 `MYN_UPDATE_STATE`로 바꿉니다.
 - Codex 플러그인에는 세션 시작 hook이 없어 알림이 없습니다.
 
-## 덮어쓰기 방지
+## 덮어쓰기 방지: 이전 값과 새 값 (0.3.0부터)
 
-`update_block_text`(페이지 제목 포함), `replace_in_block`, `update_database_row`는 서버에 기준 값(`base_title`·`base_properties`)을 함께 보냅니다.
-CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부하고, CLI는 종료 코드 5로 끝냅니다.
-이때 `--json`의 `error.latest`에 최신 내용이 담깁니다.
+고치는 명령은 **이전 값(`--old-value`, 읽은 지금 값)과 새 값(`--new-value`)이 둘 다 필수**입니다. 지금 값이 이전 값과 같을 때만 고칩니다.
+CLI는 빠진 이전 값을 방금 읽은 값으로 채우지 않습니다.
 
-에이전트는 처음 읽은 글을 `--expect`로 넘기면 됩니다. 그러면 읽은 시점과 쓰는 시점 사이의 변경도 잡힙니다.
-그래도 덮어써야 한다면 `--force`를 씁니다.
+| 명령 | 이전 값·새 값 | 지금 값을 읽는 곳 | 예전 이름 (별칭) |
+|---|---|---|---|
+| `replace_in_block` | 바꿀 부분의 글 (블록 안에 한 번만) | `list_blocks`·`get_blocks`의 `text` | `--before-text`, `--replace-text` |
+| `update_block_text` | 블록 글 전체 (페이지면 제목) | 위와 같음 | `--expect`, `--text` |
+| `set_block_type` | 블록 종류 | `list_blocks`의 `type` | `--type`(새 값) |
+| `check_block` | `true`/`false` | `list_blocks`의 `checked` | `--checked`(새 값) |
+| `update_database_row` | `{"속성 이름": 값}` JSON. 바꾸는 속성은 이전 값에도 모두 | `read_database`의 `rows[].values` | `--values`(새 값). `--title`·`--set`도 새 값 |
+| `resolve_comment` | `true`(해결)/`false` | `list_comments`의 `resolved` | `--resolved`(새 값) |
+| `edit_comment` | 댓글 글 전체 | `list_comments`의 `comments[].text` | `--text`(새 값) |
+| `delete_comment` | 이전 값만 (댓글 글 전체) | 위와 같음 | - |
+| `delete_discussion` | 이전 값만. 토론의 댓글 글을 모두 순서대로 담은 JSON 배열 | 위와 같음 (그 토론의 `comments[].text`) | - |
+| `batch_edit` | `replace`·`update_text`·`set_type`·`check` 항목마다 `oldValue`·`newValue` | 위와 같음 | `before_text`·`replace_text`, `expect`·`text`, `type`, `checked` |
+
+```bash
+mynotions replace_in_block <block_id> --old-value "바꿀 글" --new-value "새 글"
+mynotions check_block <block_id> --old-value false --new-value true
+mynotions update_database_row <row_id> --old-value '{"상태":"진행"}' --new-value '{"상태":"완료"}'
+mynotions batch_edit --edits '[{"op":"set_type","block_id":"<block_id>","oldValue":"text","newValue":"quote"}]'
+```
+
+- 이전 값이 없으면 종료 코드 2, 지금 값과 다르면 5로 끝나고 아무것도 바꾸지 않습니다. `--json`의 `error.current`가 지금 값이고, 그대로 `--old-value`에 넣을 수 있습니다 (`replace_in_block`은 블록 글 전체, `batch_edit`은 `error.results[].current`).
+- 기준 값은 서버에도 보냅니다. CLI가 읽고 쓰는 사이에 바뀌면 서버가 409로 거부합니다 (종료 코드 5). 서버 v0.1.92까지는 글과 행 값만 비교하므로, 종류·체크·해결 표시·댓글·토론 삭제는 CLI가 보내기 직전에 읽어 비교합니다. 이때는 비교와 저장·삭제 사이의 짧은 틈에 바뀐 것을 막지 못합니다 (토론 삭제라면 그 틈에 달린 답글도 함께 지워집니다).
+- 서버 v0.1.92까지에서 `edit_comment`·`delete_comment`를 쓸 때, 댓글이 현재 페이지(`use_page`)에 없으면 `--discussion-id`나 `--page-id`로 있는 곳을 알려 줍니다.
+- `delete_discussion`은 댓글의 개수·순서·글이 모두 같을 때만 지웁니다. `mynotions list_comments --json`에서 그 토론의 `comments[].text`를 순서대로 배열에 담습니다: `mynotions delete_discussion <discussion_id> --old-value '["첫 댓글","답글"]'`. 다르면 `error.current`가 지금 배열입니다.
+- 블록 글은 서식을 뺀 **블록 자체의 글**(페이지·북마크는 제목)과 비교합니다. `list_blocks`가 글 대신 보여 주는 북마크 주소는 비교하는 값이 아닙니다 (제목이 없으면 이전 값은 `""`). 이미지·파일·구분선처럼 글이 없는 블록에는 글을 쓰지 않고, `set_block_type`은 글 블록끼리만 바꿉니다.
+- `update_database_row`는 지금 값과 같은 새 값을 다시 쓰지 않습니다 (서식과 파일 링크가 남고, `changed`는 실제로 바뀐 개수). 다중 선택·관계의 이전 값은 순서와 상관없이 비교합니다. 새 값은 순서만 달라도 바꿉니다. 파일 속성은 비우기(`null`)만 됩니다.
+- 새 값의 모양은 서버와 같습니다: 숫자는 유한한 십진수, 날짜는 `YYYY-MM-DD`나 `YYYY-MM-DDTHH:mm`, 관계는 행 ID.
+- 토큰에 댓글 읽기 권한(`comments_read`)이 없으면 이전 값이 달라도 지금 댓글 글(`error.current`)을 받지 못합니다. 이때는 `error.comments_hidden`이나 종료 코드 4와 함께 필요한 권한을 알려 주고, 성공한 응답의 댓글 `text`는 `null`입니다.
+- 빈 글은 `--old-value ""`입니다. 값이 `-`로 시작하면 `--old-value="- 글"`처럼 `=`로 붙입니다.
+- **`--force`는 없앴습니다.** 주면 아무것도 바꾸지 않고 오류로 끝납니다. 지금 값을 확인하고 이전 값으로 보내세요.
+
+**0.2.x에서 바꿀 것:** `check_block <id>`·`resolve_comment <id>`는 두 값을 모두 주고, `set_block_type`·`update_database_row`·`edit_comment`·`delete_comment`·`delete_discussion`·`update_block_text`에는 `--old-value`를 더합니다.
 
 ## 출력과 종료 코드
 
 `--json`일 때 결과는 한 줄 JSON입니다. 오류도 stdout에 같은 꼴로 나옵니다.
 
 - 성공: `{"ok":true,"data":…}`
-- 실패: `{"ok":false,"error":{"code","message","exit","status?","hint?","latest?"}}`
+- 실패: `{"ok":false,"error":{"code","message","exit","status?","hint?","latest?","current?"}}`
 
 `watch_changes --json`은 예외로 JSON Lines를 냅니다. 이벤트마다 한 줄씩 나오고, 마지막 줄이 요약 봉투입니다.
 
@@ -262,12 +291,12 @@ CLI가 읽은 뒤 사용자가 화면에서 고쳤다면 서버가 409로 거부
 | 글 바꾸기 | 이전 글로 되돌림 (그사이 또 바뀌었으면 409) |
 | 만들기 | 휴지통으로 옮김 |
 | 지우기 | 휴지통에서 되살림 |
-| 체크 | 이전 상태로 |
+| 체크 | 이전 상태로 (그사이 또 바뀌었으면 멈춤) |
 | 페이지·블록 옮기기 | 이전 위치로 (블록은 원래 앞 블록 뒤) |
 | 종류 바꾸기 | 이전 종류로 (그사이 또 바뀌었으면 409) |
-| DB 값 | 이전 값으로 |
-| 댓글·답글 | 지움 |
-| 해결 표시 | 이전 상태로 |
+| DB 값 | 이전 값으로 (그사이 또 바뀌었으면 409) |
+| 댓글·답글 | 지움 (그사이 답글이 달리거나 글이 바뀌었으면 멈춤) |
+| 해결 표시 | 이전 상태로 (그사이 또 바뀌었으면 멈춤) |
 
 ## 파일 구성
 
@@ -282,7 +311,7 @@ src/utils/output.js       사람용 출력 / --json 봉투
 bin/mynotions(.cmd)       플러그인 PATH용 실행 파일
 skills/cli-anything-mynotions/SKILL.md   에이전트용 사용 지침
 MYNOTIONS.md              명령 ↔ REST API 대응표
-tests/                    core.test.js(단위), e2e.test.js(로컬 서버), TEST.md
+tests/                    core.test.js·oldvalue.test.js(단위), e2e.test.js(로컬 서버), TEST.md
 ```
 
 ## 테스트

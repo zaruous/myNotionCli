@@ -1,6 +1,6 @@
 {
   "name": "cli-anything-mynotions",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "My Notions CLI for humans and LLM agents (REST API client, --json output, session undo)",
   "private": true,
   "type": "module",
@@ -12,8 +12,8 @@
     "node": ">=18.17"
   },
   "scripts": {
-    "test": "node --test tests/core.test.js tests/e2e.test.js",
-    "test:core": "node --test tests/core.test.js",
+    "test": "node --test tests/core.test.js tests/oldvalue.test.js tests/e2e.test.js",
+    "test:core": "node --test tests/core.test.js tests/oldvalue.test.js",
     "test:e2e": "node --test tests/e2e.test.js"
   },
   "repository": {

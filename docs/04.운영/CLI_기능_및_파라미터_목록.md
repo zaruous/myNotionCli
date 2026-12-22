@@ -73,9 +73,9 @@
 
 ## 2. 전체 명령어 및 파라미터 명세
 
-**이름 규칙 (0.2.0):** 명령 이름 = 서버 MCP 도구 이름. 옵션 이름은 서버(REST) 필드 > MCP 매개변수 > 예전 CLI 순으로 정하고 `_`를 `-`로 씁니다. MCP boolean은 값(`--checked false`)으로 받습니다. 대상 ID 하나는 위치 인자이고, `page_id`는 `.`(현재 페이지)를 받습니다 (`delete_block`은 실수를 막으려고 받지 않음).
+**이름 규칙 (0.2.0):** 명령 이름 = 서버 MCP 도구 이름. 옵션 이름은 서버(REST) 필드 > MCP 매개변수 > 예전 CLI 순으로 정하고 `_`를 `-`로 씁니다. MCP boolean은 값(`--new-value false`)으로 받습니다. 고치는 명령은 이전 값 `--old-value`가 필수입니다 (0.3.0, `--force`는 없앰). 대상 ID 하나는 위치 인자이고, `page_id`는 `.`(현재 페이지)를 받습니다 (`delete_block`은 실수를 막으려고 받지 않음).
 
-<!-- 이 절은 src/cli.js의 COMMANDS에서 만든 표입니다 (v0.2.0). 명령을 바꾸면 다시 만드세요 -->
+<!-- 이 절은 src/cli.js의 COMMANDS에서 만든 표입니다 (v0.3.0). 명령을 바꾸면 다시 만드세요 -->
 
 총 47개 명령 (`plugin_sync` 제외). 서버 MCP 도구 33개는 모두 같은 이름의 명령이 있습니다.
 
@@ -109,12 +109,12 @@
 | `append_markdown` | `append_markdown` | `<page_id>` (생략 가능) | `--markdown` (값)<br>`--file` (값) | `pages_write` | O (`create`) | 페이지 끝에 Markdown을 블록으로 붙인다 |
 | `insert_markdown` | `insert_markdown` | `<page_id>` (생략 가능) | `--markdown` (값)<br>`--file` (값)<br>`--after-id` (값)<br>`--before-id` (값) | `pages_write` | O (`create`) | 블록 바로 뒤(--after-id)나 앞(--before-id)에 Markdown을 블록으로 넣는다 (둘 다 없으면 맨 끝) |
 | `add_block` | CLI 전용 | `<parent_id>` | `--text` (값)<br>`--type` (값)<br>`--after-id` (값)<br>`--before-id` (값) | `pages_write` | O (`create`) | (CLI 전용) 블록 하나 넣기. 여러 줄·서식은 append_markdown·insert_markdown이 편하다 |
-| `update_block_text` | `update_block_text` | `<block_id>` | `--text` (값)<br>`--expect` (값)<br>`--markdown` (값)<br>`--force` (플래그) | `pages_write` | O (`set_text`) | 블록 글(페이지면 제목) 전체 바꾸기. 읽은 뒤 사용자가 고쳤으면 409로 거부 (덮어쓰기 방지). 일부만 고칠 때는 replace_in_block — --markdown true면 --text를 인라인 Markdown(**굵게**, [링크](주소) 등)으로. 아니면 평문이라 기존 서식이 지워진다 |
-| `replace_in_block` | `replace_in_block` | `<block_id>` | `--before-text` (값)<br>`--replace-text` (값)<br>`--replace-markdown` (값)<br>`--force` (플래그) | `pages_write` | O (`set_text`) | 블록 글의 한 곳만 바꾼다. 다른 글자의 서식(굵게·링크·코드)은 그대로. 그사이 바뀌었으면 409 — --before-text는 블록 안에 정확히 한 번 있어야 합니다 (여러 곳이면 앞뒤 글을 더 넣어 좁히세요). 멘션(‣)에 걸치면 바꾸지 않습니다. --replace-markdown true면 --replace-text를 인라인 Markdown으로 (아니면 바꾸는 자리의 서식을 이어받음) |
+| `update_block_text` | `update_block_text` | `<block_id>` | `--old-value` (값, 필수)<br>`--new-value` (값, 필수)<br>`--expect` (값, `--old-value`의 예전 이름)<br>`--text` (값, `--new-value`의 예전 이름)<br>`--markdown` (값) | `pages_write` | O (`set_text`) | 블록 글(페이지면 제목) 전체 바꾸기. 지금 글이 --old-value와 같을 때만 바꾼다. 일부만 고칠 때는 replace_in_block — --old-value는 읽은 지금 글 전체(list_blocks·get_blocks의 text, 빈 블록이면 ""). 서식을 뺀 블록 글과 비교하고, 글이 없는 블록(이미지·파일·구분선 등)은 거절한다. 북마크는 제목 글이고, 제목이 없어 list_blocks의 text에 주소가 나오면 이전 값은 ""다. --markdown true면 --new-value를 인라인 Markdown(**굵게**, [링크](주소) 등)으로. 아니면 평문이라 기존 서식이 지워진다. 예전 이름 --expect(이전 값)·--text(새 값)도 받는다 |
+| `replace_in_block` | `replace_in_block` | `<block_id>` | `--old-value` (값, 필수)<br>`--new-value` (값, 필수)<br>`--before-text` (값, `--old-value`의 예전 이름)<br>`--replace-text` (값, `--new-value`의 예전 이름)<br>`--replace-markdown` (값) | `pages_write` | O (`set_text`) | 블록 글의 한 곳만 바꾼다. 다른 글자의 서식(굵게·링크·코드)은 그대로. 그사이 바뀌었으면 409 — --old-value는 블록 안에 정확히 한 번 있어야 합니다 (표 행이면 모든 칸을 통틀어 한 번. 여러 곳이면 앞뒤 글을 더 넣어 좁히세요). 멘션(‣)에 걸치면 바꾸지 않습니다. 지우려면 --new-value "". --replace-markdown true면 --new-value를 인라인 Markdown으로 (아니면 바꾸는 자리의 서식을 이어받음). 예전 이름 --before-text(이전 값)·--replace-text(새 값)도 받는다 |
 | `move_block` | `move_block` | `<block_id>` | `--after-id` (값)<br>`--before-id` (값)<br>`--parent-id` (값)<br>`--position` (값) | `pages_write` | O (`move_block`) | 블록을 옮긴다. 블록 ID·댓글·서식·하위 블록이 그대로 남는다 (순서를 바꿀 때 지우고 다시 쓰지 않는다). 페이지는 move_page |
-| `set_block_type` | `set_block_type` | `<block_id>` | `--type` (값) | `pages_write` | O (`set_type`) | 블록 종류 바꾸기 (글·하위 블록은 그대로). session_undo로 되돌릴 수 있다 |
-| `batch_edit` | `batch_edit` | - | `--edits` (값)<br>`--file` (값)<br>`--page-id` (값) | `pages_write (delete 항목은 pages_delete)` | X | 여러 수정을 한 번에 (최대 50개). 먼저 전부 검증하고 하나라도 틀리면 아무것도 바꾸지 않는다. 항목별 결과를 돌려준다 — edits 항목: {op: replace\|update_text\|insert_markdown\|move\|set_type\|check\|delete, …} — MCP batch_edit와 같은 모양. 파일은 배열 또는 {edits:[…]}. session_undo로는 되돌릴 수 없다 (list_page_history·restore_page_history로) |
-| `check_block` | `check_block` | `<block_id>` | `--checked` (값) | `pages_write` | O (`check`) | 할 일 블록 체크 (--checked false면 해제) |
+| `set_block_type` | `set_block_type` | `<block_id>` | `--old-value` (값, 필수)<br>`--new-value` (값, 필수)<br>`--type` (값, `--new-value`의 예전 이름) | `pages_write` | O (`set_type`) | 블록 종류 바꾸기 (글·하위 블록은 그대로). 지금 종류가 --old-value와 같을 때만. session_undo로 되돌릴 수 있다 — 지금 종류는 list_blocks·get_blocks의 type. 글 블록끼리만 바꾼다 (표·페이지·이미지 같은 구조 블록은 거절). 예전 이름 --type(새 값)도 받는다 |
+| `batch_edit` | `batch_edit` | - | `--edits` (값)<br>`--file` (값)<br>`--page-id` (값) | `pages_write (delete 항목은 pages_delete)` | X | 여러 수정을 한 번에 (최대 50개). 먼저 전부 검증하고 하나라도 틀리면 아무것도 바꾸지 않는다. 고치는 항목은 oldValue·newValue가 필수. 항목별 결과를 돌려준다 — edits 항목 (MCP batch_edit와 같은 모양): 고치기 {op: replace\|update_text\|set_type\|check, block_id, oldValue, newValue}, 그 밖 {op: insert_markdown\|move\|delete, …}. oldValue는 replace면 바꿀 부분, update_text면 글 전체, set_type이면 종류, check면 true/false. 예: [{"op":"replace","block_id":"…","oldValue":"지금 글","newValue":"새 글"},{"op":"check","block_id":"…","oldValue":false,"newValue":true}]. 파일은 배열 또는 {edits:[…]}. 예전 이름(before_text·replace_text, expect·text, type, checked)도 받지만 이전 값이 없으면 보내지 않는다. session_undo로는 되돌릴 수 없다 (list_page_history·restore_page_history로) |
+| `check_block` | `check_block` | `<block_id>` | `--old-value` (값, 필수)<br>`--new-value` (값, 필수)<br>`--checked` (값, `--new-value`의 예전 이름) | `pages_write` | O (`check`) | 할 일 블록 체크(--new-value true)·해제(false). 지금 상태가 --old-value와 같을 때만 — 지금 상태는 list_blocks·get_blocks의 checked. 할 일(to_do) 블록만 됩니다. 예전 이름 --checked(새 값)도 받는다 |
 | `move_page` | `move_page` | `<page_id>` | `--parent-id` (값)<br>`--root` (플래그) | `pages_delete` | O (`move`) | 페이지를 다른 페이지·폴더 아래(또는 최상위)로 옮긴다 — MCP는 parent_id가 없으면 최상위로 옮기지만, CLI는 실수를 막으려고 --root를 따로 받는다 |
 | `delete_block` | `delete_block` | `<block_id>` | - | `pages_delete` | O (`delete`) | 블록·페이지를 휴지통으로 (session_undo·restore_block으로 되살릴 수 있다) — 잘못 지우지 않도록 현재 페이지 "."는 받지 않습니다. ID를 그대로 주세요 |
 | `restore_block` | `restore_block` | `<block_id>` | - | `pages_delete` | X | 휴지통의 블록·페이지를 되살린다 (부모의 맨 끝에). 휴지통의 페이지 ID는 list_trash로 |
@@ -126,7 +126,7 @@
 | `list_databases` | `list_databases` | - | - | `databases_read` | X | 데이터베이스 목록 |
 | `read_database` | `read_database` | `<database_id>` | - | `databases_read` | X | 속성(열)과 행. 값은 사람이 읽는 형태로 (선택지는 이름) |
 | `add_database_row` | `add_database_row` | `<database_id>` | `--title` (값)<br>`--values` (값)<br>`--set` (값, 여러 번) | `pages_write` | O (`create`) | 행 추가 (선택지는 이름으로, 체크박스는 true/false). --values는 MCP values와 같은 JSON, --set은 CLI용 한 줄 쓰기 |
-| `update_database_row` | `update_database_row` | `<row_id>` | `--title` (값)<br>`--values` (값)<br>`--set` (값, 여러 번)<br>`--force` (플래그) | `pages_write` | O (`props`) | 행의 제목·속성 값 바꾸기 (그사이 바뀌었으면 409, --force면 덮어씀) |
+| `update_database_row` | `update_database_row` | `<row_id>` | `--old-value` (값, 필수)<br>`--new-value` (값, 필수)<br>`--values` (값, `--new-value`의 예전 이름)<br>`--title` (값)<br>`--set` (값, 여러 번) | `pages_write` | O (`props`) | 행의 제목·속성 값 바꾸기. 바꾸는 속성의 지금 값이 --old-value와 모두 같을 때만 — 두 값 모두 {"속성 이름": 값} 모양의 JSON이고, --new-value에 준 속성만 바뀐다. 바꾸는 속성은 --old-value에도 모두 있어야 한다 (비어 있으면 null). 지금 값과 같은 새 값은 쓰지 않는다 (서식·파일 링크가 남는다). 다중 선택·관계의 이전 값은 순서와 상관없이 비교한다. 파일 속성은 비우기만 된다. 지금 값은 read_database의 rows[].values를 그대로 쓴다. 제목은 제목 속성 이름(또는 title)으로. --title·--set은 새 값을 짧게 쓰는 방법이고 이전 값은 역시 --old-value에 준다. 예전 이름 --values(새 값)도 받는다. 예: --old-value '{"상태":"진행"}' --new-value '{"상태":"완료"}' |
 
 ### 댓글
 
@@ -135,10 +135,10 @@
 | `list_comments` | `list_comments` | `<page_id>` (생략 가능) | `--unresolved-only` (값) | `comments_read` | X | 페이지의 댓글 토론과 댓글 (--unresolved-only true면 해결되지 않은 토론만) |
 | `add_comment` | `add_comment` | `<page_id>` | `--text` (값)<br>`--block-id` (값) | `comments_write` | O (`comment_add`) | 새 댓글 토론 (페이지 또는 그 안의 블록에) |
 | `reply_comment` | `reply_comment` | `<discussion_id>` | `--text` (값) | `comments_write` | O (`comment_reply`) | 답글 (해결된 토론이면 다시 열린다) |
-| `resolve_comment` | `resolve_comment` | `<discussion_id>` | `--resolved` (값) | `comments_manage` | O (`resolve`) | 토론 해결 표시 (--resolved false면 다시 열기) |
-| `edit_comment` | `edit_comment` | `<comment_id>` | `--text` (값) | `comments_manage` | X | 댓글 고치기 (되돌릴 수 없다) |
-| `delete_comment` | `delete_comment` | `<comment_id>` | - | `comments_manage` | X | 댓글 하나 지우기 (되돌릴 수 없다. 마지막 댓글이면 토론도 사라진다) |
-| `delete_discussion` | CLI 전용 | `<discussion_id>` | - | `comments_manage` | X | (CLI 전용) 토론 전체 지우기 (되돌릴 수 없다) |
+| `resolve_comment` | `resolve_comment` | `<discussion_id>` | `--old-value` (값, 필수)<br>`--new-value` (값, 필수)<br>`--resolved` (값, `--new-value`의 예전 이름) | `comments_manage (v0.1.92까지의 서버는 comments_read도)` | O (`resolve`) | 토론 해결 표시(--new-value true)·다시 열기(false). 지금 상태가 --old-value와 같을 때만 — 지금 상태는 list_comments의 resolved. 예전 이름 --resolved(새 값)도 받는다 |
+| `edit_comment` | `edit_comment` | `<comment_id>` | `--old-value` (값, 필수)<br>`--new-value` (값, 필수)<br>`--text` (값, `--new-value`의 예전 이름)<br>`--discussion-id` (값)<br>`--page-id` (값) | `comments_manage (v0.1.92까지의 서버는 comments_read도)` | X | 댓글 고치기 (되돌릴 수 없다). 지금 글이 --old-value와 같을 때만 — 지금 글은 list_comments의 comments[].text. 예전 이름 --text(새 값)도 받는다. 이전 값을 비교하지 않는 서버(v0.1.92까지)에서는 CLI가 지금 글을 읽어 비교하므로, 댓글이 현재 페이지(use_page)에 없으면 --discussion-id나 --page-id로 있는 곳을 알려 줘야 한다 (둘 다 list_comments에서 확인) |
+| `delete_comment` | `delete_comment` | `<comment_id>` | `--old-value` (값, 필수)<br>`--discussion-id` (값)<br>`--page-id` (값) | `comments_manage (v0.1.92까지의 서버는 comments_read도)` | X | 댓글 하나 지우기 (되돌릴 수 없다. 마지막 댓글이면 토론도 사라진다). 지금 글이 --old-value와 같을 때만 — 지금 글은 list_comments의 comments[].text. 이전 값을 비교하지 않는 서버(v0.1.92까지)에서는 CLI가 지금 글을 읽어 비교하므로, 댓글이 현재 페이지(use_page)에 없으면 --discussion-id나 --page-id로 있는 곳을 알려 줘야 한다 (둘 다 list_comments에서 확인) |
+| `delete_discussion` | CLI 전용 | `<discussion_id>` | `--old-value` (값, 필수) | `comments_manage`, `comments_read` | X | (CLI 전용) 토론 전체 지우기 (되돌릴 수 없다). 지금 댓글이 --old-value와 모두 같을 때만 — --old-value는 그 토론의 댓글 글을 모두 순서대로 담은 JSON 배열: list_comments --json에서 그 토론의 comments[].text. 예: --old-value '["첫 댓글","답글"]' |
 
 ### 휴지통·페이지 기록
 
@@ -163,7 +163,7 @@
 |---|---|---|---|---|---|---|
 | `session_status` | CLI 전용 | - | - | - | X | (CLI 전용) 세션 상태 (서버, 현재 페이지, 탭 ID, 변경 번호, 기록 수) |
 | `session_history` | CLI 전용 | - | `--limit` (값) | - | X | (CLI 전용) 되돌릴 수 있는 작업 기록 (최근이 위) |
-| `session_undo` | CLI 전용 | - | `--steps` (값) | - | X | (CLI 전용) 이 서버에서 한 마지막 작업을 되돌린다 (글은 그사이 바뀌었으면 409로 멈춤) |
+| `session_undo` | CLI 전용 | - | `--steps` (값) | - | X | (CLI 전용) 이 서버에서 한 마지막 작업을 되돌린다 (그사이 바뀌었으면 덮어쓰지 않고 멈춤) |
 | `session_clear` | CLI 전용 | - | `--yes` (플래그) | - | X | (CLI 전용) 되돌리기 기록과 현재 페이지를 지운다 (탭 ID는 그대로) |
 
 ---
