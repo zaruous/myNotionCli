@@ -87,13 +87,17 @@ test('page create + Markdown 본문, page use, page show', { skip }, () => {
   assert.ok(blocks.some((b) => b.type === 'to_do'));
 });
 
-test('block set-text: 기준이 맞으면 저장, 낡은 --expect는 409(종료 5)', { skip }, () => {
+test('block set-text: 기준이 맞으면 저장, 낡은 이전 값은 409(종료 5)', { skip }, () => {
   const para = blocks.find((b) => b.text === '첫 문단');
-  ok(cli('update_block_text', para.id, '--text', '고친 문단', '--expect', '첫 문단'));
+  ok(cli('update_block_text', para.id, '--old-value', '첫 문단', '--new-value', '고친 문단'));
   const stale = cli('update_block_text', para.id, '--text', '또 고침', '--expect', '첫 문단');
   assert.equal(stale.code, 5);
   assert.equal(stale.body.error.code, 'conflict');
   assert.equal(stale.body.error.latest.text, '고친 문단');
+  assert.equal(stale.body.error.current, '고친 문단');
+  assert.equal(cli('update_block_text', para.id, '--new-value', '이전 값 없음').code, 2);
+  assert.equal(cli('update_block_text', para.id, '--text', '강제', '--force').code, 2);
+  assert.equal(ok(cli('get_blocks', para.id)).blocks[0].text, '고친 문단');
   // 되돌리기: 마지막 작업(set-text)을 되돌린다
   ok(cli('session_undo'));
   assert.equal(ok(cli('get_blocks', para.id)).blocks[0].text, '첫 문단');
@@ -101,7 +105,8 @@ test('block set-text: 기준이 맞으면 저장, 낡은 --expect는 409(종료 
 
 test('block check / add / delete + undo(되살리기)', { skip }, () => {
   const todo = blocks.find((b) => b.type === 'to_do');
-  ok(cli('check_block', todo.id));
+  ok(cli('check_block', todo.id, '--old-value', 'false', '--new-value', 'true'));
+  assert.equal(cli('check_block', todo.id, '--old-value', 'false', '--new-value', 'true').code, 5, '이미 체크됨');
   assert.equal(ok(cli('get_blocks', todo.id)).blocks[0].checked, true);
   const added = ok(cli('add_block', '.', '--text', '추가한 줄', '--type', 'to_do'));
   assert.equal(added.type, 'to_do');
@@ -115,9 +120,14 @@ test('댓글: 달기·답글·해결·목록', { skip }, () => {
   const d = ok(cli('add_comment', '.', '--text', '검토 부탁'));
   const r = ok(cli('reply_comment', d.id, '--text', '확인했습니다'));
   assert.notEqual(r.id, d.id, '답글 ID는 토론 ID가 아니라 새 댓글 ID');
-  const e = ok(cli('edit_comment', r.id, '--text', '확인했습니다 (고침)'));
+  const wrong = cli('edit_comment', r.id, '--old-value', '다른 글', '--new-value', 'x');
+  assert.deepEqual([wrong.code, wrong.body.error.current], [5, '확인했습니다']);
+  assert.equal(cli('edit_comment', r.id, '--new-value', 'x').code, 2);
+  const e = ok(cli('edit_comment', r.id, '--old-value', '확인했습니다', '--new-value', '확인했습니다 (고침)'));
   assert.equal(e.text, '확인했습니다 (고침)');
-  ok(cli('resolve_comment', d.id));
+  ok(cli('resolve_comment', d.id, '--old-value', 'false', '--new-value', 'true'));
+  const again = cli('resolve_comment', d.id, '--old-value', 'false', '--new-value', 'true');
+  assert.deepEqual([again.code, again.body.error.current], [5, true]);
   let list = ok(cli('list_comments'));
   assert.equal(list[0].resolved, true);
   assert.equal(list[0].comments.length, 2);
@@ -126,6 +136,13 @@ test('댓글: 달기·답글·해결·목록', { skip }, () => {
   list = ok(cli('list_comments'));
   assert.equal(list[0].resolved, false);
   assert.deepEqual(list[0].comments.map((c) => c.text), ['검토 부탁']);
+  // 지우기: 없음·다름은 그대로, 맞으면 지운다
+  const x = ok(cli('reply_comment', d.id, '--text', '지울 답글'));
+  assert.equal(cli('delete_comment', x.id).body.error.current, '지울 답글');
+  assert.equal(cli('delete_comment', x.id, '--old-value', '다른 글').code, 5);
+  assert.equal(ok(cli('list_comments'))[0].comments.length, 2);
+  ok(cli('delete_comment', x.id, '--old-value', '지울 답글'));
+  assert.equal(ok(cli('list_comments'))[0].comments.length, 1);
 });
 
 test('search', { skip }, () => {
@@ -227,7 +244,11 @@ test('db: 행 추가, --title·--set 수정, undo 복원 및 외부 편집 409 �
 
   const row = ok(cli('add_database_row', created.id, '--title', '첫 작업', '--set', '상태=진행'));
   assert.equal(cli('update_database_row', row.id, '--set', '이름=틀린방식').code, 2);
-  ok(cli('update_database_row', row.id, '--title', '고친 작업', '--set', '상태=완료'));
+  const none = cli('update_database_row', row.id, '--set', '상태=완료');
+  assert.deepEqual([none.code, none.body.error.current], [2, { 상태: '진행' }]);
+  const was = ok(cli('read_database', created.id)).rows[0].values;
+  assert.equal(cli('update_database_row', row.id, '--old-value', '{"상태":"완료"}', '--new-value', '{"상태":"진행"}').code, 5);
+  ok(cli('update_database_row', row.id, '--old-value', JSON.stringify(was), '--title', '고친 작업', '--set', '상태=완료'));
 
   let shown = ok(cli('read_database', created.id));
   assert.deepEqual(shown.rows[0].values, { 이름: '고친 작업', 상태: '완료' });
@@ -237,7 +258,7 @@ test('db: 행 추가, --title·--set 수정, undo 복원 및 외부 편집 409 �
   assert.deepEqual(shown.rows[0].values, { 이름: '첫 작업', 상태: '진행' });
 
   // 다시 고친 뒤 외부에서 값을 바꾸면 undo가 base_properties 불일치로 409(종료 5)로 멈춰 덮어쓰지 않는다
-  ok(cli('update_database_row', row.id, '--set', '상태=완료'));
+  ok(cli('update_database_row', row.id, '--old-value', '{"상태":"진행"}', '--new-value', '{"상태":"완료"}'));
   await fetch(`${base}/api/blocks/${row.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' },
@@ -329,7 +350,7 @@ test('에이전트 사용성: 구역 읽기·조건 검색·앞에 넣기·서�
   assert.equal(ok(cli('get_blocks', para.id)).blocks[0].text, '개요 문단 굵은 글 끝');
 
   // block set-type + undo
-  const t = ok(cli('set_block_type', para.id, '--type', 'quote'));
+  const t = ok(cli('set_block_type', para.id, '--old-value', 'text', '--type', 'quote'));
   assert.deepEqual([t.previous, t.type], ['text', 'quote']);
   assert.equal(ok(cli('get_blocks', para.id)).blocks[0].type, 'quote');
   ok(cli('session_undo'));
@@ -344,7 +365,7 @@ test('에이전트 사용성: 구역 읽기·조건 검색·앞에 넣기·서�
   // comment list --unresolved
   const open = ok(cli('add_comment', p.id, '--text', '열린 토론'));
   const done = ok(cli('add_comment', p.id, '--text', '닫을 토론'));
-  ok(cli('resolve_comment', done.id));
+  ok(cli('resolve_comment', done.id, '--old-value', 'false', '--new-value', 'true'));
   assert.deepEqual(ok(cli('list_comments', p.id, '--unresolved-only', 'true')).map((d) => d.id), [open.id]);
   assert.equal(ok(cli('list_comments', p.id)).length, 2);
 
@@ -370,21 +391,24 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
 
   // batch_edit: 전부 검증한 뒤 적용, 틀린 항목이 있으면 아무것도 안 바뀜 (results를 오류에)
   const edits = JSON.stringify([
-    { op: 'replace', block_id: a, before_text: '첫', replace_text: '1' },
-    { op: 'set_type', block_id: b, type: 'quote' },
+    { op: 'replace', block_id: a, oldValue: '첫', newValue: '1' },
+    { op: 'set_type', block_id: b, oldValue: 'text', newValue: 'quote' },
   ]);
   const done = ok(cli('batch_edit', '--edits', edits));
   assert.equal(done.applied, 2);
   assert.equal(ok(cli('get_blocks', a)).blocks[0].text, '1째');
   assert.equal(ok(cli('get_blocks', b)).blocks[0].type, 'quote');
-  const bad = cli('batch_edit', '--edits', JSON.stringify([{ op: 'replace', block_id: a, before_text: '없는 글', replace_text: 'x' }]));
+  const bad = cli('batch_edit', '--edits', JSON.stringify([{ op: 'replace', block_id: a, oldValue: '없는 글', newValue: 'x' }]));
   assert.equal(bad.code, 9);
   assert.equal(bad.body.error.results[0].ok, false);
+  assert.equal(cli('batch_edit', '--edits', JSON.stringify([{ op: 'replace', block_id: a, before_text: '1', replace_text: 'x' }, { op: 'set_type', block_id: b, type: 'text' }])).code, 2, '이전 값 없음');
+  assert.equal(cli('batch_edit', '--edits', JSON.stringify([{ op: 'set_type', block_id: b, oldValue: 'text', newValue: 'header' }])).code, 5);
   assert.equal(ok(cli('get_blocks', a)).blocks[0].text, '1째', '틀린 일괄 수정은 아무것도 바꾸지 않는다');
 
   // update_block_text --markdown true / replace_in_block --replace-markdown true: 서식은 서버가 해석
-  ok(cli('update_block_text', a, '--text', '**굵게** 첫째', '--markdown', 'true'));
+  ok(cli('update_block_text', a, '--old-value', '1째', '--new-value', '**굵게** 첫째', '--markdown', 'true'));
   assert.match(ok(cli('read_page', p.id)).markdown, /\*\*굵게\*\* 첫째/);
+  assert.equal(cli('update_block_text', a, '--old-value', '1째', '--new-value', 'x', '--markdown', 'true').code, 5);
   ok(cli('replace_in_block', c, '--before-text', '셋째', '--replace-text', '`코드` 셋째', '--replace-markdown', 'true'));
   assert.match(ok(cli('read_page', p.id)).markdown, /`코드` 셋째/);
   ok(cli('session_undo'));
@@ -394,9 +418,9 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
   const md = ok(cli('list_blocks', p.id, '--format', 'markdown'));
   assert.ok(md.blocks.find((x) => x.id === a).markdown.includes('**굵게**'));
   const todo = list.find((x) => x.type === 'to_do').id;
-  ok(cli('check_block', todo));
+  ok(cli('check_block', todo, '--old-value', 'false', '--new-value', 'true'));
   assert.equal(ok(cli('get_blocks', todo)).blocks[0].checked, true);
-  ok(cli('check_block', todo, '--checked', 'false'));
+  ok(cli('check_block', todo, '--old-value', 'true', '--checked', 'false'));
   assert.equal(ok(cli('get_blocks', todo)).blocks[0].checked, false);
 
   // list_pages --parent-id·--offset, list_trash → restore_block
@@ -411,7 +435,7 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
   // 페이지 기록: 직접 저장 → 고침 → 미리보기 → 되돌리기
   const snap = await fetch(`${base}/api/pages/${p.id}/history`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.ok(snap.ok);
-  ok(cli('update_block_text', b, '--text', '기록 뒤에 고침'));
+  ok(cli('update_block_text', b, '--expect', '둘째', '--text', '기록 뒤에 고침'));
   const hist = ok(cli('list_page_history', p.id));
   const sid = hist.snapshots.find((x) => x.reason === 'manual').id;
   const pv = ok(cli('preview_page_history', p.id, '--snapshot-id', String(sid)));
@@ -441,8 +465,8 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
 
   // resolve_comment --resolved false, list_comments --unresolved-only true
   const d = ok(cli('add_comment', p.id, '--text', '토론'));
-  ok(cli('resolve_comment', d.id));
+  ok(cli('resolve_comment', d.id, '--old-value', 'false', '--new-value', 'true'));
   assert.equal(ok(cli('list_comments', p.id, '--unresolved-only', 'true')).length, 0);
-  ok(cli('resolve_comment', d.id, '--resolved', 'false'));
+  ok(cli('resolve_comment', d.id, '--old-value', 'true', '--resolved', 'false'));
   assert.equal(ok(cli('list_comments', p.id, '--unresolved-only', 'true')).length, 1);
 });

@@ -33,7 +33,12 @@ export class CliError extends Error {
   }
 }
 
-export const usage = (message, hint) => new CliError('usage', message, { exit: EXIT.USAGE, hint });
+export const usage = (message, hint, details) => new CliError('usage', message, { exit: EXIT.USAGE, hint, details });
+
+const CONFLICT_HINT = '지금 값(current·latest)을 보고 고칠지 다시 판단하세요. 그래도 고쳐야 하면 그 지금 값을 --old-value로, 새로 쓴 값을 --new-value로 다시 보내세요';
+
+/** 이전 값(--old-value)이 지금 값과 다르다. 서버의 409와 같은 종료 코드. details.current는 그대로 --old-value에 넣을 수 있는 지금 값 */
+export const conflict = (message, details, hint = CONFLICT_HINT) => new CliError('conflict', message, { exit: EXIT.CONFLICT, hint, details });
 
 const BY_STATUS = {
   400: ['bad_request', EXIT.BAD_REQUEST, '요청 형식이 잘못됐습니다'],
@@ -42,7 +47,7 @@ const BY_STATUS = {
     '설정 → 권한 · 외부 접근 탭에서 이 기능 묶음을 허용했는지, 허용 IP 안인지 확인하세요'],
   404: ['not_found', EXIT.NOT_FOUND, '찾을 수 없습니다 (없거나 휴지통에 있는 ID)'],
   409: ['conflict', EXIT.CONFLICT, '그사이 다른 곳(사용자 화면 등)에서 바뀌어 저장하지 않았습니다',
-    '최신 내용(latest)을 읽고 사용자에게 확인한 뒤, 덮어써야 하면 --force로 다시 보내세요'],
+    CONFLICT_HINT],
   413: ['too_large', EXIT.BAD_REQUEST, '요청이 너무 큽니다'],
   423: ['locked', EXIT.LOCKED, '잠긴 페이지입니다', '사용자가 페이지 잠금을 푼 뒤 다시 하세요'],
 };
@@ -54,8 +59,12 @@ export function fromHttp(status, body) {
   let detail = '';
   if (typeof body === 'string') detail = body.trim().slice(0, 500);
   else if (body && typeof body.error === 'string' && body.error !== 'conflict') detail = body.error;
-  const details = status === 409 && body && typeof body === 'object' && body.block
-    ? { latest: summarizeBlock(body.block) }
-    : undefined;
+  let details;
+  if (status === 409 && body && typeof body === 'object') {
+    // 블록은 block, 댓글·토론은 current, GitHub와 맞춘 댓글은 github_body에 지금 값이 온다
+    if (body.block) details = { latest: summarizeBlock(body.block) };
+    else if (body.current !== undefined) details = { current: body.current };
+    else if (body.github_body !== undefined) details = { current: body.github_body };
+  }
   return new CliError(code, detail ? `${message}: ${detail}` : message, { status, exit, hint, details });
 }

@@ -63,6 +63,11 @@ test('HTTP 상태 → 종료 코드', () => {
   const c = fromHttp(409, { error: 'conflict', block: { id: ID, type: 'text', properties: { title: [['최신']] } } });
   assert.equal(c.exit, EXIT.CONFLICT);
   assert.equal(c.toJSON().latest.text, '최신');
+  assert.match(c.hint, /--old-value/);
+  assert.doesNotMatch(c.hint, /--force/);
+  // 댓글·토론의 409는 지금 값만 온다 (false도 값이다)
+  assert.equal(fromHttp(409, { error: 'conflict', current: false }).toJSON().current, false);
+  assert.equal(fromHttp(409, { error: 'github_conflict', github_body: '밖에서 고침' }).toJSON().current, '밖에서 고침');
 });
 
 test('서버·토큰 결정 순서', () => {
@@ -110,6 +115,8 @@ test('데이터베이스 값 변환', () => {
   assert.deepEqual(encodeValue({ ...sel, type: 'multi_select' }, '진행, 완료'), [['o1,o2']]);
   assert.deepEqual(encodeValue({ type: 'checkbox' }, 'true'), [['Yes']]);
   assert.equal(encodeValue({ type: 'checkbox' }, 'false'), null);
+  assert.deepEqual(encodeValue({ type: 'checkbox' }, '☑'), [['Yes']], 'read_database가 보여 준 값');
+  assert.throws(() => encodeValue({ name: '완료', type: 'checkbox' }, '글쎄'), { exit: EXIT.USAGE });
   assert.equal(encodeValue({ type: 'text' }, ''), null);
   assert.throws(() => encodeValue({ name: 'f', type: 'formula' }, '1'), { exit: EXIT.USAGE });
   assert.equal(decodeValue(sel, [['o1']]), '진행');
@@ -168,7 +175,7 @@ test('run: 가짜 서버로 409 충돌 → 종료 코드 5와 최신 내용', as
   };
   const out = sink();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-'));
-  const code = await run(['update_block_text', ID, '--text', '새 글', '--expect', '원래', '--json', '--server', 'http://fake'], {
+  const code = await run(['update_block_text', ID, '--new-value', '새 글', '--old-value', '원래', '--json', '--server', 'http://fake'], {
     stdout: out, stderr: sink(), fetchImpl, env: { MYN_SESSION: path.join(dir, 's.json') },
   });
   assert.equal(code, EXIT.CONFLICT);
@@ -229,6 +236,7 @@ test('플러그인: 설정 → 로그인 파일 동기화 (바뀔 때만 저장)
   const plug = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'));
   const { VERSION } = await import('../src/cli.js');
   assert.equal(plug.version, pkg.version, 'plugin.json과 package.json 버전');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8')).version, pkg.version, 'Codex plugin.json 버전');
   assert.equal(VERSION, pkg.version, 'cli.js VERSION');
 });
 
@@ -248,7 +256,7 @@ test('db set: --title·--set 동시 수정, base_title·base_properties 전송, 
     return Response.json({ id: ID });
   };
   const out = sink();
-  assert.equal(await run(['update_database_row', ID, '--title', '새 제목', '--set', '상태=완료', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl }), EXIT.OK);
+  assert.equal(await run(['update_database_row', ID, '--old-value', '{"이름":"원래 제목","상태":"진행"}', '--title', '새 제목', '--set', '상태=완료', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl }), EXIT.OK);
   assert.equal(JSON.parse(out.text).data.changed, 2);
   assert.deepEqual(patches[0], {
     title: [['새 제목']],
@@ -263,8 +271,6 @@ test('db set: --title·--set 동시 수정, base_title·base_properties 전송, 
     properties: { s1: [['o1']] },
     base_properties: { s1: [['o2']] },
   });
-  assert.equal(await run(['update_database_row', ID, '--title', '강제 제목', '--force', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl }), EXIT.OK);
-  assert.deepEqual(patches[2], { title: [['강제 제목']] });
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -348,7 +354,9 @@ test('<명령> --help --json: 인자·옵션 구조 (#6)', async () => {
   assert.equal(d.mcp, 'update_database_row');
   assert.deepEqual(d.args, [{ name: 'row_id', required: true, variadic: false }]);
   assert.deepEqual(d.options.find((o) => o.name === '--set'), { name: '--set', type: 'string', multiple: true });
-  assert.deepEqual(d.options.find((o) => o.name === '--force'), { name: '--force', type: 'boolean', multiple: false });
+  assert.deepEqual(d.options.find((o) => o.name === '--old-value'), { name: '--old-value', type: 'string', multiple: false, required: true });
+  assert.deepEqual(d.options.find((o) => o.name === '--values'), { name: '--values', type: 'string', multiple: false, alias_of: '--new-value' });
+  assert.ok(!d.options.some((o) => o.name === '--force'));
   assert.ok(d.global_options.some((o) => o.name === '--server' && o.type === 'string'));
   const del = sink();
   await run(['delete_block', '--help', '--json'], { stdout: del, stderr: sink(), env: {} });
@@ -413,27 +421,27 @@ test('page create: 본문 저장이 실패하면 만든 페이지 ID와 단계�
 
 test('이름 맞추기: 서버 MCP 도구마다 같은 이름의 명령, 매개변수는 위치 인자나 --옵션(_ → -)으로 (0.2.0)', async () => {
   const { COMMANDS } = await import('../src/cli.js');
-  // 서버 MCP 도구 33개 (my_notions src/mcp.rs)와 매개변수
+  // 서버 MCP 도구 33개 (my_notions src/mcp.rs)와 매개변수 (고치는 도구는 새 이름 oldValue·newValue와 예전 이름)
   const TOOLS = {
     search_pages: ['edited_after', 'edited_before', 'kind', 'limit', 'offset', 'parent_id', 'query'],
     list_pages: ['limit', 'offset', 'parent_id'], read_page: ['from_block', 'heading', 'page_id', 'to_block'],
     list_blocks: ['format', 'limit', 'offset', 'page_id'], get_blocks: ['block_ids', 'format'], list_databases: [],
     read_database: ['database_id'], list_comments: ['page_id', 'unresolved_only'], get_backlinks: ['page_id'],
     create_page: ['parent_id', 'title'], append_markdown: ['markdown', 'page_id'], insert_markdown: ['after_id', 'before_id', 'markdown', 'page_id'],
-    update_block_text: ['block_id', 'expect', 'markdown', 'text'], replace_in_block: ['before_text', 'block_id', 'replace_markdown', 'replace_text'],
-    move_block: ['after_id', 'before_id', 'block_id', 'parent_id', 'position'], set_block_type: ['block_id', 'type'], batch_edit: ['edits', 'page_id'],
-    check_block: ['block_id', 'checked'], add_database_row: ['database_id', 'title', 'values'], update_database_row: ['row_id', 'title', 'values'],
-    add_comment: ['block_id', 'page_id', 'text'], reply_comment: ['discussion_id', 'text'], resolve_comment: ['discussion_id', 'resolved'],
+    update_block_text: ['block_id', 'expect', 'markdown', 'newValue', 'oldValue', 'text'], replace_in_block: ['before_text', 'block_id', 'newValue', 'oldValue', 'replace_markdown', 'replace_text'],
+    move_block: ['after_id', 'before_id', 'block_id', 'parent_id', 'position'], set_block_type: ['block_id', 'newValue', 'oldValue', 'type'], batch_edit: ['edits', 'page_id'],
+    check_block: ['block_id', 'checked', 'newValue', 'oldValue'], add_database_row: ['database_id', 'title', 'values'], update_database_row: ['newValue', 'oldValue', 'row_id', 'title', 'values'],
+    add_comment: ['block_id', 'page_id', 'text'], reply_comment: ['discussion_id', 'text'], resolve_comment: ['discussion_id', 'newValue', 'oldValue', 'resolved'],
     delete_block: ['block_id'], restore_block: ['block_id'], list_changes: ['since', 'wait_seconds'], list_trash: ['limit', 'offset'],
     list_page_history: ['limit', 'offset', 'page_id'], preview_page_history: ['max_chars', 'page_id', 'snapshot_id'],
-    restore_page_history: ['page_id', 'snapshot_id'], edit_comment: ['comment_id', 'text'], delete_comment: ['comment_id'], move_page: ['page_id', 'parent_id'],
+    restore_page_history: ['page_id', 'snapshot_id'], edit_comment: ['comment_id', 'newValue', 'oldValue', 'text'], delete_comment: ['comment_id', 'oldValue'], move_page: ['page_id', 'parent_id'],
   };
   for (const [tool, params] of Object.entries(TOOLS)) {
     const c = COMMANDS.find((x) => x.mcp === tool);
     assert.ok(c, `${tool} 명령이 없음`);
     assert.deepEqual(c.path, [tool], '명령 이름 = MCP 도구 이름');
     const have = new Set([...(c.args || []).map((a) => a.name), ...Object.keys(c.options || {}).map((k) => k.replace(/-/g, '_'))]);
-    for (const p of params) assert.ok(have.has(p), `${tool}.${p}`);
+    for (const p of params) assert.ok(have.has(p.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`)), `${tool}.${p}`);
   }
   // 예전 이름은 새 이름을 알려 준다
   const out = sink();
@@ -473,14 +481,14 @@ test('MCP 도구 오류: {message, results} JSON 오류를 풀고, 404 글은 �
   const reply = (text) => async () => Response.json({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }], isError: true } });
   let out = sink();
   const failed = JSON.stringify({ applied: 0, message: '검증에 실패해 아무것도 바꾸지 않았습니다', results: [{ index: 0, ok: false, op: 'replace', error: 'before_text를 찾지 못했습니다' }] });
-  assert.equal(await run(['batch_edit', '--edits', '[{"op":"replace"}]', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl: reply(failed) }), EXIT.BAD_REQUEST);
+  assert.equal(await run(['batch_edit', '--edits', '[{"op":"delete"}]', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl: reply(failed) }), EXIT.BAD_REQUEST);
   const e = JSON.parse(out.text).error;
   assert.equal(e.message, '검증에 실패해 아무것도 바꾸지 않았습니다');
   assert.equal(e.results[0].error, 'before_text를 찾지 못했습니다');
   out = sink();
   assert.equal(await run(['list_trash', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl: reply('404 record not found: x') }), EXIT.NOT_FOUND);
   assert.equal(await run(['batch_edit', '--edits', 'not json', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl: reply('') }), EXIT.USAGE);
-  assert.equal(await run(['check_block', ID, '--checked', 'maybe', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl: reply('') }), EXIT.USAGE);
+  assert.equal(await run(['check_block', ID, '--old-value', 'false', '--checked', 'maybe', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl: reply('') }), EXIT.USAGE);
 });
 
 test('새 버전 알림: 세션 시작에만, 네트워크 없이 저장된 결과로 / 확인은 백그라운드 하루 한 번 / 실패는 조용히', async () => {

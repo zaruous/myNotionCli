@@ -17,7 +17,7 @@ import plugin from './commands/plugin.js';
 import { Credentials, credentialsPath } from './core/credentials.js';
 
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 // 명령 이름은 서버 MCP 도구 이름 (CLI 전용 명령도 같은 snake_case). 옵션은 서버 필드 > MCP 매개변수 > 예전 CLI 순으로 이름을 맞춘다
 export const COMMANDS = [...auth, ...plugin, ...pages, ...blocks, ...databases, ...comments, ...history, ...changes, ...sessionCmds];
 
@@ -25,12 +25,12 @@ export const COMMANDS = [...auth, ...plugin, ...pages, ...blocks, ...databases, 
 export const RENAMED = {
   search: 'search_pages', 'page list': 'list_pages', 'page show': 'read_page (블록 목록은 list_blocks)', 'page use': 'use_page',
   'page create': 'create_page', 'page append': 'append_markdown (--after·--before는 insert_markdown --after-id·--before-id)',
-  'page rename': 'update_block_text <page_id> --text', 'page move': 'move_page', 'page delete': 'delete_block', 'page backlinks': 'get_backlinks',
+  'page rename': 'update_block_text <page_id> --old-value <지금 제목> --new-value <새 제목>', 'page move': 'move_page', 'page delete': 'delete_block', 'page backlinks': 'get_backlinks',
   'block list': 'list_blocks', 'block get': 'get_blocks', 'block set-text': 'update_block_text', 'block replace': 'replace_in_block',
-  'block set-type': 'set_block_type', 'block check': 'check_block (--off는 --checked false)', 'block add': 'add_block', 'block delete': 'delete_block',
+  'block set-type': 'set_block_type', 'block check': 'check_block (--off는 --old-value true --new-value false)', 'block add': 'add_block', 'block delete': 'delete_block',
   'block restore': 'restore_block', 'db list': 'list_databases', 'db show': 'read_database', 'db add-row': 'add_database_row', 'db set': 'update_database_row',
   'comment list': 'list_comments (--unresolved는 --unresolved-only true)', 'comment add': 'add_comment', 'comment reply': 'reply_comment',
-  'comment resolve': 'resolve_comment (--reopen은 --resolved false)', 'comment edit': 'edit_comment', 'comment delete': 'delete_comment',
+  'comment resolve': 'resolve_comment (--reopen은 --old-value true --new-value false)', 'comment edit': 'edit_comment', 'comment delete': 'delete_comment',
   'comment delete-thread': 'delete_discussion', 'changes since': 'list_changes', 'changes watch': 'watch_changes', upload: 'upload_file',
   'session status': 'session_status', 'session history': 'session_history', 'session undo': 'session_undo', 'session clear': 'session_clear',
   'plugin sync': 'plugin_sync',
@@ -65,6 +65,8 @@ export function commandSchema(c) {
       type: o.type,
       multiple: Boolean(o.multiple),
       ...(o.short ? { short: `-${o.short}` } : {}),
+      ...(o.required ? { required: true } : {}),
+      ...(o.alias_of ? { alias_of: `--${o.alias_of}` } : {}),
     })),
     global_options: Object.entries(GLOBAL_OPTIONS).map(([name, o]) => ({ name: `--${name}`, type: o.type })),
   };
@@ -93,6 +95,27 @@ export function findCommand(argv) {
     }
   }
   return { cmd: null, words: words.map((w) => w.word) };
+}
+
+/** 없앤 --force를 주면 바꾸지 않고 알려 준다 (명령마다 따로 두지 않고 실행 전에 한 번에) */
+function rejectForce(argv) {
+  const end = argv.indexOf('--');
+  if ((end < 0 ? argv : argv.slice(0, end)).some((a) => a === '--force' || a.startsWith('--force='))) {
+    throw usage('--force는 없어진 옵션이라 아무것도 바꾸지 않았습니다', '지금 값을 확인하고 그 값을 이전 값(--old-value)으로, 새 값을 --new-value로 보내세요 (지금 값이 이전 값과 같을 때만 고칩니다)');
+  }
+}
+
+/** 예전 이름(alias_of) 옵션을 새 이름으로 옮긴다. 같은 값을 두 이름으로 함께 주면 사용법 오류 */
+export function foldAliases(cmd, values) {
+  const from = {};
+  for (const [name, o] of Object.entries(cmd.options || {})) {
+    if (!o.alias_of || values[name] === undefined) continue;
+    if (values[o.alias_of] !== undefined) throw usage(`--${from[o.alias_of] || o.alias_of}와 --${name}는 같은 값이라 하나만 줍니다`);
+    values[o.alias_of] = values[name];
+    from[o.alias_of] = name;
+    delete values[name];
+  }
+  return values;
 }
 
 /** 위치 인자를 명령의 args 정의에 맞춘다 */
@@ -161,8 +184,11 @@ export function helpText(prefix) {
     '  --timeout <초>     요청 시간 제한 (기본 30)',
     '  -h, --help         도움말 (명령 뒤에 붙이면 그 명령의 도움말, --json이면 인자·옵션 구조와 같은 MCP 도구 이름)',
     '',
-    '이름 규칙: 명령은 서버 MCP 도구 이름과 같고(예: replace_in_block), 옵션은 MCP 매개변수 이름의 _를 -로 바꾼 것(예: --before-text).',
-    '          MCP boolean은 값으로 줍니다(예: --checked false). page_id 인자는 "."(현재 페이지, use_page)로 쓸 수 있습니다.',
+    '이름 규칙: 명령은 서버 MCP 도구 이름과 같고(예: replace_in_block), 옵션은 MCP 매개변수 이름의 _를 -로 바꾼 것(예: --parent-id, oldValue는 --old-value).',
+    '          MCP boolean은 값으로 줍니다(예: --new-value false). page_id 인자는 "."(현재 페이지, use_page)로 쓸 수 있습니다.',
+    '',
+    '고치기:   고치는 명령은 이전 값(--old-value, 읽은 지금 값)과 새 값(--new-value)이 둘 다 필요하고, 지금 값이 이전 값과 같을 때만 바꿉니다.',
+    '          없거나 다르면 바꾸지 않고 지금 값을 error.current로 알려 줍니다. 값이 -로 시작하면 --old-value="- 글"처럼 =로 붙입니다.',
     '',
     '종료 코드: 0 성공, 1 오류, 2 사용법, 3 없음(404), 4 인증·권한, 5 충돌(409), 6 잠김(423), 7 네트워크, 8 서버(5xx), 9 잘못된 요청(400·413)',
   );
@@ -195,11 +221,13 @@ export async function run(argv, { env = process.env, stdout = process.stdout, st
       throw usage(`알 수 없는 명령: ${words.join(' ')}`, sub ? `비슷한 명령:\n${sub}` : '`mynotions help`로 명령 목록을 보세요');
     }
     const { cmd, rest } = found;
+    rejectForce(rest);
     let parsed;
     try {
       parsed = parseArgs({ args: rest, options: { ...GLOBAL_OPTIONS, ...(cmd.options || {}) }, allowPositionals: true, strict: true });
     } catch (e) {
-      throw usage(e.message.replace(/\. To specify.*$/s, ''), `사용법: mynotions ${usageOf(cmd)}`);
+      const dash = /ambiguous/.test(e.message) ? '값이 -로 시작하면 =로 붙여 쓰세요 (예: --old-value="- 글"). ' : '';
+      throw usage(e.message.replace(/\. To specify.*$/s, ''), `${dash}사용법: mynotions ${usageOf(cmd)}`);
     }
     const opts = parsed.values;
     out = new Output({ json: Boolean(opts.json), stdout, stderr });
@@ -207,6 +235,7 @@ export async function run(argv, { env = process.env, stdout = process.stdout, st
       out.ok(out.json ? commandSchema(cmd) : `mynotions ${usageOf(cmd)}\n  ${cmd.summary || ''}${cmd.note ? `\n  ${cmd.note}` : ''}`, (t) => t);
       return EXIT.OK;
     }
+    foldAliases(cmd, opts);
     const args = bindArgs(cmd, parsed.positionals);
 
     const credentials = Credentials.load(credentialsPath(env));

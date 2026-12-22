@@ -4,7 +4,7 @@
 
 ```bash
 npm test             # 단위 + E2E
-npm run test:core    # 단위만 (서버 필요 없음)
+npm run test:core    # 단위만 (core·oldvalue, 서버 필요 없음)
 npm run test:e2e     # E2E만
 ```
 
@@ -25,7 +25,7 @@ npm run test:e2e     # E2E만
 | `Output` | `--json` 성공·실패 봉투 |
 | `findCommand`·`bindArgs` | 전역 옵션 값 건너뛰기, 필수·가변 인자, 남는 인자 |
 | `splitLine` | REPL 따옴표·이스케이프 |
-| `run` | 사용법 오류(2: 잘못된 `--count`·`--wait`·빈 `update_database_row` 포함), 가짜 서버의 409 → 종료 코드 5와 최신 내용, `update_database_row --title/--set/--force` 및 `session_undo` 기준 값 전송, 실패한 작업 미기록 |
+| `run` | 사용법 오류(2: 잘못된 `--count`·`--wait`·빈 `update_database_row` 포함), 가짜 서버의 409 → 종료 코드 5와 최신 내용, `update_database_row --old-value/--title/--set` 및 `session_undo` 기준 값 전송, 실패한 작업 미기록 |
 | `replaceInRich` (`replace_in_block`) | 서식 있는 조각 안·여러 조각에 걸친 일치, 빈 새 글, 0곳·여러 곳, 멘션 거부 |
 | 정수 옵션 | `--steps`·`--limit`·`--offset`·`--kind` 잘못된 값, 검색어·조건 없음, `delete_block .`, `--after-id`+`--before-id`, 없는 업로드 파일 → 종료 2 |
 | `search_pages` 조건 | `parent_id`·`kind`·`edited_after`·`offset`·`limit` 매개변수, 감싼 응답 그대로·사람용 범위 표시, 조건 없으면 배열 |
@@ -37,6 +37,20 @@ npm run test:e2e     # E2E만
 | 이름 맞추기 (0.2.0) | 서버 MCP 도구 33개마다 같은 이름의 명령, 모든 매개변수가 위치 인자나 `--옵션`(_ → -)으로 있음. 예전 이름은 새 이름 안내(종료 2) |
 | `move_block` + undo | 옮길 곳 하나만·`--position`은 `--parent-id`와, MCP `move_block` 인자, 원래 앞 블록 뒤로 되돌리기 |
 | MCP 도구 오류 | `{message, results}` JSON 오류 풀기(종료 9, `error.results`), "not found" → 종료 3, 잘못된 `--edits` JSON·`--checked` 값 → 종료 2 |
+
+## 이전 값 규칙 (`oldvalue.test.js`, 0.3.0)
+
+가짜 서버를 두 모양(v0.1.92: 새 기준을 무시, 새 서버: 비교하고 MCP가 `oldValue`를 받음)으로 두고 시험합니다. 서버는 필요 없습니다.
+
+| 대상 | 확인하는 것 |
+|---|---|
+| 고치는 명령 8개 (+표 행) | 이전 값 없음(2)·다름(5)이면 아무것도 안 바뀌고 `error.current`, 맞으면 기준 값과 함께 저장, 예전 이름 별칭, 같은 값을 두 이름으로 주면 거절 |
+| 409 | CLI가 읽은 뒤 쓰기 직전에 바뀐 경우 명령마다 종료 5, 기록하지 않음 |
+| `--force` | 모든 명령에서 요청 없이 거절 |
+| `batch_edit` | 이전 값 없음·다름이면 보내지 않음(`error.results[].current`), 앞 항목이 바꾼 종류·체크를 뒤 항목이 봄, 새 이름과 예전 이름을 함께 보냄 |
+| `update_database_row` | 바꾸는 속성마다 이전 값, 준 이전 값은 모두 비교, 값 모양(☑·`null`·배열·숫자) |
+| `edit_comment`·`delete_comment` | 댓글이 있는 곳을 모르면 v0.1.92에서는 바꾸지 않음 |
+| `session_undo` | 체크·종류·표 행·해결·답글·새 토론을 되돌리되 그사이 바뀌었으면 멈춤, 0.2.x 기록 |
 
 ## E2E 테스트 (`e2e.test.js`)
 
@@ -52,7 +66,7 @@ npm run test:e2e     # E2E만
 |---|---|
 | `info` | 연결 상태 |
 | `create_page` + Markdown, `use_page`, `read_page`, `list_blocks` | 본문이 블록으로 들어가는지 |
-| `update_block_text --expect` | 성공한 뒤 낡은 기준으로 다시 보내면 409(종료 5)와 `latest`, `session_undo`로 원래 글 |
+| `update_block_text --old-value` | 성공한 뒤 낡은 기준으로 다시 보내면 409(종료 5)와 `latest`, `session_undo`로 원래 글 |
 | `check_block` / `add_block` / `delete_block` + `session_undo` | 휴지통에서 되살아나는지 |
 | 댓글 | `add` → `reply` → `resolve` → `list` |
 | `search_pages` | 만든 페이지가 검색되는지 |
@@ -65,18 +79,20 @@ npm run test:e2e     # E2E만
 | `login` / `whoami` / `logout` | 잘못된 모양은 종료 2, 저장·출처 표시·지우기 (로컬 모드라 서버 검사는 통과) |
 | `delete_block`(페이지) + `session_undo` | 페이지가 되살아나는지 |
 | 에이전트 사용성 (#5·#1·#6) | `read_page --heading`·`--from-block --to-block`(MCP `read_page`와 같은 구역, 없는 제목은 제목 목록), `search_pages --parent-id --limit --offset` 페이징, `insert_markdown --before-id`, `replace_in_block` 서식 보존·여러 곳 거부·`session_undo`, `set_block_type`+`session_undo`, `list_blocks --offset --limit`, `list_comments --unresolved-only true`, `doctor` |
-| MCP와 같은 이름 (0.2.0) | `move_block`+`session_undo`, `batch_edit`(성공·검증 실패 시 아무것도 안 바뀜·`error.results`), `update_block_text --markdown true`·`replace_in_block --replace-markdown true`(+undo), `list_blocks --format markdown`, `check_block --checked false`, `list_pages --parent-id --offset`, `list_trash`→`restore_block`, `list_page_history`→`preview_page_history`→`restore_page_history`, `list_changes --wait-seconds`, `resolve_comment --resolved false` |
+| MCP와 같은 이름 (0.2.0) | `move_block`+`session_undo`, `batch_edit`(성공·검증 실패 시 아무것도 안 바뀜·`error.results`), `update_block_text --markdown true`·`replace_in_block --replace-markdown true`(+undo), `list_blocks --format markdown`, `check_block --old-value true --checked false`, `list_pages --parent-id --offset`, `list_trash`→`restore_block`, `list_page_history`→`preview_page_history`→`restore_page_history`, `list_changes --wait-seconds`, `resolve_comment --old-value true --resolved false` |
 
 - 서버 바이너리는 `target/release`와 `target/debug` 중 **더 최근에 빌드한 것**을 씁니다 (오래된 release가 남아 새 서버 기능을 시험하지 못하는 일을 막는다).
 - CLI 프로세스의 `MYN_TOKEN`·`MY_NOTIONS_TOKEN`·`MYN_SERVER`는 비워 실행합니다 (개발자 PC의 실제 토큰을 쓰지 않게).
 
-## 최근 결과 (2026-12-05, Windows, Node, v0.2.0)
+## 최근 결과 (2026-12-22, Windows, Node, v0.3.0)
 
 ```
-ℹ tests 44
-ℹ pass 44
+ℹ tests 76
+ℹ pass 76
 ℹ fail 0
 ```
+
+E2E 16개는 서버 v0.1.92와 그다음 버전(이전 값 규칙이 들어간 개발판)에서 각각 통과했습니다.
 
 ## 다루지 않는 것
 

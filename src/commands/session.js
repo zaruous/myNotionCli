@@ -1,8 +1,11 @@
 // 세션 명령: 상태·기록·되돌리기
-import { CliError, EXIT, usage } from '../core/errors.js';
+import { CliError, conflict, EXIT, usage } from '../core/errors.js';
 import { plain } from '../core/richtext.js';
 import { table } from '../utils/output.js';
+import { deleteComment, deleteOwnDiscussion, setResolved } from './comments.js';
 import { intOpt } from './common.js';
+
+const UNDO_HINT = '사용자가 바꾼 것일 수 있으니 확인하세요. 이 기록은 남아 있습니다';
 
 /** 기록 하나를 되돌린다. 되돌릴 때도 덮어쓰기 방지를 지킨다 (그사이 사용자가 고쳤으면 409) */
 export async function undoOne(ctx, op) {
@@ -18,17 +21,23 @@ export async function undoOne(ctx, op) {
       await c.post(`/api/blocks/${op.id}/restore`, { position: 'end' });
       return '휴지통에서 되살렸습니다 (부모의 맨 끝에)';
     case 'set_type': {
-      // 그사이 다른 곳에서 종류를 또 바꿨으면 되돌리지 않는다 (서버에 종류 기준 비교가 없어 먼저 읽어 본다)
+      // 그사이 다른 곳에서 종류를 또 바꿨으면 되돌리지 않는다 (base_type은 새 서버만 비교하므로 먼저 읽어 본다)
       const now = await c.get(`/api/pages/${op.id}?blocks=false`);
       if (now?.page?.type !== op.after) {
-        throw new CliError('conflict', `그사이 종류가 바뀌어 되돌리지 않았습니다 (지금 ${now?.page?.type}, 기록 ${op.after})`, { exit: EXIT.CONFLICT });
+        throw conflict(`그사이 종류가 바뀌어 되돌리지 않았습니다 (지금 ${now?.page?.type}, 기록 ${op.after})`, { current: now?.page?.type }, UNDO_HINT);
       }
-      await c.patch(`/api/blocks/${op.id}`, { type: op.before });
+      await c.patch(`/api/blocks/${op.id}`, { type: op.before, base_type: op.after });
       return `종류를 되돌렸습니다: ${op.before}`;
     }
-    case 'check':
-      await c.patch(`/api/blocks/${op.id}`, { checked: op.before });
+    case 'check': {
+      // 0.2.x 기록에는 after가 없다
+      const after = op.after ?? !op.before;
+      const { page } = await c.get(`/api/pages/${op.id}?blocks=false`);
+      const now = plain(page?.properties?.checked) === 'Yes';
+      if (page?.type !== 'to_do' || now !== after) throw conflict(`그사이 체크 상태나 종류가 바뀌어 되돌리지 않았습니다 (지금 ${page?.type}, ${now ? '체크' : '해제'})`, { current: now }, UNDO_HINT);
+      await c.patch(`/api/blocks/${op.id}`, { checked: op.before, base_checked: after, base_type: 'to_do' });
       return `체크를 되돌렸습니다 (${op.before ? '체크' : '해제'})`;
+    }
     case 'move':
       await c.post(`/api/pages/${op.id}/move`, { parent_id: op.before });
       return '원래 자리로 옮겼습니다';
@@ -52,13 +61,14 @@ export async function undoOne(ctx, op) {
       return '값을 되돌렸습니다';
     }
     case 'comment_add':
-      await c.del(`/api/discussions/${op.id}`);
+      await deleteOwnDiscussion(ctx, op.id, op.text);
       return '단 댓글 토론을 지웠습니다';
     case 'comment_reply':
-      await c.del(`/api/comments/${op.id}`);
+      if (op.text === undefined) throw conflict('예전 버전의 기록이라 답글이 그대로인지 확인할 수 없어 지우지 않았습니다', undefined, 'list_comments로 지금 글을 확인하고 delete_comment <comment_id> --old-value <지금 글>로 지우세요');
+      await deleteComment(ctx, op.id, op.text, { 'discussion-id': op.discussion_id });
       return '단 답글을 지웠습니다';
     case 'resolve':
-      await c.patch(`/api/discussions/${op.id}`, { resolved: op.before });
+      await setResolved(ctx, op.id, op.after ?? !op.before, op.before);
       return op.before ? '다시 해결로 표시했습니다' : '다시 열었습니다';
     default:
       throw new CliError('not_undoable', `되돌릴 수 없는 기록입니다: ${op.op}`);
@@ -102,7 +112,7 @@ export default [
     path: ['session_undo'],
     options: { steps: { type: 'string' } },
     usage: 'session_undo [--steps N]',
-    summary: '(CLI 전용) 이 서버에서 한 마지막 작업을 되돌린다 (글은 그사이 바뀌었으면 409로 멈춤)',
+    summary: '(CLI 전용) 이 서버에서 한 마지막 작업을 되돌린다 (그사이 바뀌었으면 덮어쓰지 않고 멈춤)',
     run: async (ctx, { opts }) => {
       const steps = intOpt(opts.steps, 'steps', { min: 1, max: 50, def: 1 });
       const hist = ctx.session.data.history;

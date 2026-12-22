@@ -45,6 +45,7 @@ export class Output {
       this.stderr.write(`오류 [${e.code}${e.status ? ` ${e.status}` : ''}]: ${e.message}\n`);
       if (e.hint) this.stderr.write(`  → ${e.hint}\n`);
       if (e.details?.latest) this.stderr.write(`  최신 내용: ${JSON.stringify(e.details.latest.text)}\n`);
+      if (e.details?.current !== undefined) this.stderr.write(`  지금 값: ${JSON.stringify(e.details.current)}\n`);
     }
     return e.exit;
   }

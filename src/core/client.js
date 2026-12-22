@@ -1,5 +1,5 @@
 // My Notions REST API 호출. 서버 로직을 다시 만들지 않고 서버 API만 부른다 (서버의 /llms.txt가 계약서)
-import { CliError, EXIT, fromHttp, usage } from './errors.js';
+import { CliError, conflict, EXIT, fromHttp, usage } from './errors.js';
 import { SseParser } from './sse.js';
 
 /** 기본 서버 (운영). 개발할 때는 --server http://127.0.0.1:18899 처럼 바꾼다 */
@@ -30,6 +30,21 @@ export function resolveTokenSource(flag, env = process.env) {
 export function fallbackToken(env = process.env) {
   const v = String(env[FALLBACK_TOKEN_ENV] || '').trim();
   return v ? { token: v, source: FALLBACK_TOKEN_ENV } : { token: null, source: null };
+}
+
+/** 이전 값이 달라 바꾸지 않았다는 MCP 오류 (앞은 지금 규칙, 뒤는 v0.1.92까지의 글) */
+const MCP_STALE = /^(oldValue가 지금 값과 달라|지금 값이 oldValue와 달라|그사이 행이 바뀌어|GitHub에서 이 댓글이 먼저 바뀌어|읽은 뒤에 다른 사람이)/;
+
+/** 오류 글 끝의 지금 값(JSON) → { latest: 블록 } 또는 { current: 값 } */
+function staleDetails(text) {
+  const m = /(?:블록|시도하세요|판단하세요|값): (.+)$/s.exec(text);
+  if (!m) return undefined;
+  try {
+    const v = JSON.parse(m[1]);
+    return v && typeof v === 'object' && v.id ? { latest: v } : { current: v };
+  } catch {
+    return undefined;
+  }
 }
 
 export const resolveToken = (flag, env = process.env) => resolveTokenSource(flag, env).token;
@@ -102,6 +117,7 @@ export class Client {
       let parsed = null;
       try { parsed = JSON.parse(text); } catch { /* 평문 오류 */ }
       const message = (parsed && typeof parsed.message === 'string' && parsed.message) || text || `MCP ${name} 실패`;
+      if (MCP_STALE.test(message)) throw conflict(message, staleDetails(message));
       const { message: _m, ...rest } = parsed && typeof parsed === 'object' ? parsed : {};
       throw new CliError(denied ? 'forbidden' : /찾을 수 없|없습니다: [0-9a-f-]{36}|not found/i.test(message) ? 'not_found' : 'bad_request', message, {
         exit: denied ? EXIT.AUTH : /찾을 수 없|not found/i.test(message) ? EXIT.NOT_FOUND : EXIT.BAD_REQUEST,
@@ -110,6 +126,23 @@ export class Client {
       });
     }
     return text;
+  }
+
+  /**
+   * 서버의 MCP 도구가 이 인자를 받는지 (tools/list). 이전 값을 서버가 직접 비교하는지 알아볼 때 쓴다.
+   * 알 수 없으면(MCP 없음·권한 없음) false: 부르는 쪽이 CLI에서 비교한다
+   */
+  async toolTakes(name, param) {
+    if (!this.tools) {
+      try {
+        const r = await this.request('POST', '/mcp', { json: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+        this.tools = r?.result?.tools || [];
+      } catch (e) {
+        if (e.exit === EXIT.NETWORK) throw e;
+        this.tools = [];
+      }
+    }
+    return Boolean(this.tools.find((t) => t.name === name)?.inputSchema?.properties?.[param]);
   }
 
   /** MCP 도구 결과를 JSON으로 (JSON이 아니면 글 그대로) */
