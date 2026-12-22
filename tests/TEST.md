@@ -100,15 +100,16 @@ npm run test:e2e     # E2E만
 - 서버 바이너리는 `target/release`와 `target/debug` 중 **더 최근에 빌드한 것**을 씁니다 (오래된 release가 남아 새 서버 기능을 시험하지 못하는 일을 막는다).
 - CLI 프로세스의 `MYN_TOKEN`·`MY_NOTIONS_TOKEN`·`MYN_SERVER`는 비워 실행합니다 (개발자 PC의 실제 토큰을 쓰지 않게. `MYN_TEST_SERVER`를 줬을 때만 `MYN_TEST_TOKEN`을 씀).
 
-## 최근 결과 (2026-12-22, Windows, Node, v0.3.0)
+## 최근 결과
 
-```
-ℹ tests 98
-ℹ pass 98
-ℹ fail 0
-```
+**2026-12-23, Linux(Ubuntu), Node 26, v0.3.0** — `npm run test:core` 81개 통과(실패 0). E2E는 테스트 서버에 띄운 서버 개발판(MR !36 `2c5b9dd`)에 SSH 터널로 붙여 `MYN_TEST_SERVER`로 돌렸습니다.
 
-E2E 17개(하위 시험 1개 포함)는 서버 v0.1.92와 그다음 버전(이전 값 규칙이 들어간 개발판)에서 각각 통과했습니다.
+| 서버 | 결과 |
+|---|---|
+| PostgreSQL 모드(토큰, 임시 토큰으로 접속) | tests 17, pass 15, fail 0, skipped 2 (로컬 모드 전용 `login/whoami/logout`, 토큰으로는 막힌 직접 기록 저장) |
+| 로컬 모드(SQLite) | tests 17, pass 16, fail 0, skipped 1 (`login/whoami/logout`: 시험이 직접 띄운 로컬 서버에서만 돈다) |
+
+2026-12-22 Windows: `npm test` 98개(core 81 + E2E 17) 통과. E2E는 서버 v0.1.92와 그다음 개발판에서 각각 통과.
 
 ## 다루지 않는 것
 
