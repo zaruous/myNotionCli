@@ -1,5 +1,5 @@
 // My Notions REST API 호출. 서버 로직을 다시 만들지 않고 서버 API만 부른다 (서버의 /llms.txt가 계약서)
-import { CliError, conflict, EXIT, fromHttp, usage } from './errors.js';
+import { CliError, conflict, hiddenConflict, EXIT, fromHttp, usage } from './errors.js';
 import { SseParser } from './sse.js';
 
 /** 기본 서버 (운영). 개발할 때는 --server http://127.0.0.1:18899 처럼 바꾼다 */
@@ -127,6 +127,7 @@ export class Client {
       let parsed = null;
       try { parsed = JSON.parse(text); } catch { /* 평문 오류 */ }
       const message = (parsed && typeof parsed.message === 'string' && parsed.message) || text || `MCP ${name} 실패`;
+      if (MCP_STALE.test(message) && /댓글 읽기 권한이 없어/.test(message.split('지금 값: ')[0])) throw hiddenConflict(message);
       if (MCP_STALE.test(message)) throw conflict(message, staleDetails(message));
       const { message: _m, ...rest } = parsed && typeof parsed === 'object' ? parsed : {};
       if (Array.isArray(rest.results)) {

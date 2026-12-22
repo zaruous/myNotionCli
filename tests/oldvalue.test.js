@@ -127,6 +127,26 @@ function setup({ modern = false } = {}) {
     disc.resolved = body.resolved;
     return Response.json(disc);
   };
+  // noRead: comments_read가 없는 토큰. 댓글 읽기는 403, 새 서버는 응답에서 댓글 글도 뺀다 (page_api::hide_comment_text)
+  const full = st.fetchImpl;
+  st.fetchImpl = async (url, init) => {
+    const p = new URL(url).pathname;
+    if (!st.noRead) return full(url, init);
+    if (init.method === 'GET' && p.includes('/discussions')) return Response.json({ error: '이 토큰으로 사용할 수 없는 경로입니다' }, { status: 403 });
+    const res = await full(url, init);
+    if (!modern || !/comment|discussion/.test(p + (init.body || '')) || p.startsWith('/api/blocks')) return res;
+    const v = await res.json();
+    const strip = (d) => d && { id: d.id, block_id: d.block_id, resolved: d.resolved, comments: d.comments.map((c) => ({ id: c.id })) };
+    if (p === '/mcp') {
+      const c = v.result.content?.[0];
+      if (c && v.result.isError) c.text = c.text.replace(/ 지금 값: .*/, ' 댓글 읽기 권한이 없어 지금 값을 보여 줄 수 없습니다');
+      else if (c) c.text = J({ discussion: strip(JSON.parse(c.text).discussion), comments_hidden: true });
+      return Response.json(v);
+    }
+    if (res.status === 409 && typeof v.current !== 'boolean') return Response.json({ error: v.error, message: '댓글 읽기 권한(comments_read)이 없어 지금 값을 보여 줄 수 없습니다', comments_hidden: true }, { status: 409 });
+    if (!res.ok) return Response.json(v, { status: res.status });
+    return Response.json('discussion' in v ? { discussion: strip(v.discussion), comments_hidden: true } : { ...strip(v), comments_hidden: true });
+  };
   st.cli = async (...argv) => {
     const out = sink();
     const code = await run([...argv, '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl: st.fetchImpl });
@@ -538,4 +558,51 @@ both('delete_discussion·새 토론 되돌리기: 댓글이 모두 그대로일 
   s.disc.comments[0].text = [['사용자가 고침']];
   assert.equal((await s.cli('session_undo')).code, EXIT.CONFLICT);
   assert.equal(s.disc.comments.length, 1);
+});
+
+both('댓글 읽기 권한(comments_read)이 없는 토큰: 필요한 권한을 알리고, 틀린 안내나 빈 글을 주지 않는다', async (s, modern) => {
+  s.noRead = true;
+  const edit = (old, ...more) => s.cli('edit_comment', COMMENT, '--old-value', old, '--new-value', '고침', '--discussion-id', DISC, ...more);
+  const del = (old) => s.cli('delete_comment', COMMENT, '--old-value', old, '--discussion-id', DISC);
+  const told = (r, code, what) => {
+    assert.equal(r.code, code, `${what}: ${J(r)}`);
+    assert.match(r.error.hint, /comments_read/, what);
+    assert.doesNotMatch(r.error.hint, /current/, `${what}: 없는 지금 값을 보라고 하지 않는다`);
+    assert.equal(r.error.current, undefined, what);
+    assert.ok(!J(r).includes('첫 댓글'), what);
+  };
+  // 이전 값이 다름: 새 서버는 저장할 때 비교해 409, 비교하지 않는 서버는 CLI가 읽지 못해 바꾸지 않는다
+  const code = modern ? EXIT.CONFLICT : EXIT.AUTH;
+  told(await edit('다른 글'), code, 'edit_comment');
+  told(await del('다른 글'), code, 'delete_comment');
+  told(await s.cli('edit_comment', COMMENT, '--new-value', '고침', '--discussion-id', DISC), EXIT.AUTH, '이전 값 없음');
+  told(await s.cli('delete_discussion', DISC, '--old-value', J(['첫 댓글'])), EXIT.AUTH, 'delete_discussion');
+  assert.equal(plain(s.disc.comments[0].text), '첫 댓글');
+  if (!modern) {
+    told(await edit('첫 댓글'), EXIT.AUTH, '맞는 값도 확인할 수 없으면');
+    told(await s.cli('resolve_comment', DISC, '--old-value', 'false', '--new-value', 'true'), EXIT.AUTH, 'resolve_comment');
+    assert.deepEqual([s.writes.length, s.disc.resolved], [0, false]);
+    return;
+  }
+  // 해결 상태는 댓글 글이 아니라 그대로 알려 준다
+  const wrong = await s.cli('resolve_comment', DISC, '--old-value', 'true', '--new-value', 'false');
+  assert.deepEqual([wrong.code, wrong.error.current], [EXIT.CONFLICT, false]);
+  // 맞으면 바뀌고, 받지 못한 글을 빈 글로 보이지 않는다
+  const solved = await s.cli('resolve_comment', DISC, '--old-value', 'false', '--new-value', 'true');
+  assert.deepEqual([solved.code, solved.data.comments[0].text, solved.data.comments_hidden], [EXIT.OK, null, true]);
+  assert.equal((await edit('첫 댓글')).data.text, '고침');
+  s.disc.comments.push({ id: id(8), text: [['남은 답글']] });
+  const gone = await del('고침');
+  assert.deepEqual([gone.code, gone.data.discussion.comments[0].text], [EXIT.OK, null]);
+});
+
+test('delete_discussion: 읽은 뒤 권한이 빠지고 글도 바뀌었으면 409에 필요한 권한을 알린다', async (t) => {
+  const s = setup({ modern: true });
+  t.after(() => fs.rmSync(s.dir, { recursive: true, force: true }));
+  s.beforeWrite = () => { s.disc.comments[0].text = [['사용자가 고침']]; };
+  const full = s.fetchImpl;
+  s.fetchImpl = (url, init) => { if (init.method === 'DELETE') s.noRead = true; return full(url, init); };
+  const r = await s.cli('delete_discussion', DISC, '--old-value', J(['첫 댓글']));
+  assert.deepEqual([r.code, r.error.current, s.disc.comments.length], [EXIT.CONFLICT, undefined, 1]);
+  assert.match(r.error.hint, /comments_read/);
 });

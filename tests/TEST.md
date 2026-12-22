@@ -53,6 +53,7 @@ npm run test:e2e     # E2E만
 | 새 값의 모양 | 숫자·날짜·객체·배열·관계를 서버와 같은 규칙으로 검사 |
 | 글이 없는 블록 | 글 쓰기 거절, 북마크는 제목으로 비교, 종류는 글 블록끼리만 |
 | `delete_discussion` | 댓글의 개수·순서·글이 하나라도 다르면 지우지 않음, `error.current`를 그대로 다시 보낼 수 있음 |
+| 댓글 읽기 권한이 없는 토큰 | 지금 글이 빠진 409·MCP 오류와 403에서 `comments_read`가 필요하다고 알림, 받지 못한 글은 `null` |
 | `edit_comment`·`delete_comment` | 지워진 댓글은 종료 3. 댓글이 있는 곳을 모르면 v0.1.92에서는 바꾸지 않음 |
 | `session_undo` | 체크·종류·표 행·해결·답글·새 토론을 되돌리되 그사이 바뀌었으면 멈춤, 0.2.x 기록. 이미 지워진 댓글·토론의 기록은 빼고 앞 작업을 되돌림 |
 
@@ -72,7 +73,8 @@ npm run test:e2e     # E2E만
   - 평소 쓰는 서버(CLI 기본 서버, `MYN_SERVER`, 저장된 설정의 `default_server`·로그인 서버)와 호스트가 같으면 포트가 달라도 시작하지 않습니다. 이 PC(루프백)는 포트까지 같을 때만 막습니다. 저장된 설정에서는 주소만 비교하고 토큰은 쓰지 않습니다.
   - 이 PC가 아닌 서버는 `MYN_TEST_SERVER_CONFIRM`이 `<호스트:포트>`와 정확히 같아야 합니다 (포트를 생략한 주소도 80·443을 적음). 이 PC의 포트면 필요 없습니다.
   - 설정에 없는 다른 이름·주소나 SSH 터널 너머가 운영 서버인지는 알 수 없으니 주소를 꼭 확인하세요. 만든 페이지는 끝날 때 휴지통으로 옮깁니다.
-  - `login`/`logout` 시나리오는 로컬 모드에서만 돌립니다. 주소와 토큰은 저장소에 적지 않습니다.
+  - `login`/`logout` 시나리오는 로컬 모드에서만 돌립니다. 토큰으로는 페이지 기록을 직접 저장할 수 없어(403) 그 하위 시험만 건너뛰고 까닭을 출력합니다. 자동 기록의 목록·미리보기·되돌리기는 그대로 시험합니다.
+  - 주소와 토큰은 저장소에 적지 않습니다.
 - CLI는 `--server http://127.0.0.1:<포트> --json`과 임시 세션 파일로 실행합니다. 운영 서버에는 닿지 않습니다.
 
 | 시나리오 | 확인하는 것 |
@@ -92,7 +94,7 @@ npm run test:e2e     # E2E만
 | `login` / `whoami` / `logout` | 잘못된 모양은 종료 2, 저장·출처 표시·지우기 (로컬 모드라 서버 검사는 통과) |
 | `delete_block`(페이지) + `session_undo` | 페이지가 되살아나는지 |
 | 에이전트 사용성 (#5·#1·#6) | `read_page --heading`·`--from-block --to-block`(MCP `read_page`와 같은 구역, 없는 제목은 제목 목록), `search_pages --parent-id --limit --offset` 페이징, `insert_markdown --before-id`, `replace_in_block` 서식 보존·여러 곳 거부·`session_undo`, `set_block_type`+`session_undo`, `list_blocks --offset --limit`, `list_comments --unresolved-only true`, `doctor` |
-| MCP와 같은 이름 (0.2.0) | `move_block`+`session_undo`, `batch_edit`(성공·검증 실패 시 아무것도 안 바뀜·`error.results`), `update_block_text --markdown true`·`replace_in_block --replace-markdown true`(+undo), `list_blocks --format markdown`, `check_block --old-value true --checked false`, `list_pages --parent-id --offset`, `list_trash`→`restore_block`, `list_page_history`→`preview_page_history`→`restore_page_history`, `list_changes --wait-seconds`, `resolve_comment --old-value true --resolved false` |
+| MCP와 같은 이름 (0.2.0) | `move_block`+`session_undo`, `batch_edit`(성공·검증 실패 시 아무것도 안 바뀜·`error.results`), `update_block_text --markdown true`·`replace_in_block --replace-markdown true`(+undo), `list_blocks --format markdown`, `check_block --old-value true --checked false`, `list_pages --parent-id --offset`, `list_trash`→`restore_block`, `list_page_history`→`preview_page_history`→`restore_page_history`(자동 기록과 `before`로 다시, 직접 저장한 기록), `list_changes --wait-seconds`, `resolve_comment --old-value true --resolved false` |
 
 - 서버 바이너리는 `target/release`와 `target/debug` 중 **더 최근에 빌드한 것**을 씁니다 (오래된 release가 남아 새 서버 기능을 시험하지 못하는 일을 막는다).
 - CLI 프로세스의 `MYN_TOKEN`·`MY_NOTIONS_TOKEN`·`MYN_SERVER`는 비워 실행합니다 (개발자 PC의 실제 토큰을 쓰지 않게. `MYN_TEST_SERVER`를 줬을 때만 `MYN_TEST_TOKEN`을 씀).
@@ -100,12 +102,12 @@ npm run test:e2e     # E2E만
 ## 최근 결과 (2026-12-22, Windows, Node, v0.3.0)
 
 ```
-ℹ tests 90
-ℹ pass 90
+ℹ tests 94
+ℹ pass 94
 ℹ fail 0
 ```
 
-E2E 16개는 서버 v0.1.92와 그다음 버전(이전 값 규칙이 들어간 개발판)에서 각각 통과했습니다.
+E2E 17개(하위 시험 1개 포함)는 서버 v0.1.92와 그다음 버전(이전 값 규칙이 들어간 개발판)에서 각각 통과했습니다.
 
 ## 다루지 않는 것
 

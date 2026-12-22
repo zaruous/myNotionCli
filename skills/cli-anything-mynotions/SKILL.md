@@ -103,6 +103,7 @@ description: My Notions(자체 호스팅 노션형 문서 서버)의 페이지·
 - 새 댓글: `mynotions add_comment . --text "의견" --block-id <block_id> --json`
 - 해결 표시: `mynotions resolve_comment <discussion_id> --old-value false --new-value true --json` (다시 열기는 반대로). 사용자가 해결하라고 했을 때만 씁니다.
 - 고치기·지우기: `edit_comment <comment_id> --old-value "지금 글" --new-value "새 글"`, `delete_comment <comment_id> --old-value "지금 글"`. 댓글이 현재 페이지에 없으면 `--discussion-id <discussion_id>`도 줍니다.
+- 오류가 `comments_read` 권한이 없다고 하면 지금 댓글 글을 볼 수 없는 토큰입니다. 이전 값을 짐작해 다시 보내지 말고 사용자에게 권한을 요청하세요.
 - 토론 전체 지우기: `delete_discussion <discussion_id> --old-value '["첫 댓글","답글"]'`. `list_comments --json`에서 그 토론의 `comments[].text`를 모두 순서대로 담습니다. 하나라도 다르면 지우지 않습니다. 다른 사람의 글도 지워지므로 사용자가 지우라고 했을 때만 씁니다.
 
 ## 사용자의 편집 기다리기

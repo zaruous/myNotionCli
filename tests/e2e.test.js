@@ -401,7 +401,7 @@ test('에이전트 사용성: 구역 읽기·조건 검색·앞에 넣기·서�
   assert.deepEqual([doc.ok, doc.network.ok, doc.auth.status], [true, true, token ? 'valid' : 'not_required']);
 });
 
-test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지통·페이지 기록·변경 기다리기·Markdown 서식 쓰기', { skip }, async () => {
+test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지통·페이지 기록·변경 기다리기·Markdown 서식 쓰기', { skip }, async (t) => {
   const p = ok(cli('create_page', '이름 맞추기 시험', '--markdown', '첫째\n\n둘째\n\n셋째\n\n- [ ] 할 일'));
   const child = ok(cli('create_page', '지울 하위', '--parent-id', p.id));
   let list = ok(cli('list_blocks', p.id)).blocks;
@@ -461,21 +461,44 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
   ok(cli('restore_block', child.id));
   assert.ok(!ok(cli('list_trash')).pages.some((x) => x.id === child.id));
 
-  // 페이지 기록: 직접 저장 → 고침 → 미리보기 → 되돌리기
+  // 페이지 기록 (토큰만으로 되는 범위): 목록 → 미리보기 → 있는 기록으로 되돌리기 → 되돌리기 전 기록(before)으로 다시.
+  // 자동 기록은 10분에 한 번이라 방금 만든 페이지에는 첫 저장 전 기록만 있다. 되돌리면 아래 블록이 휴지통으로 가므로 따로 만든 페이지로 한다
+  const q = ok(cli('create_page', '기록 E2E', '--markdown', '첫째\n\n둘째'));
+  const [q1, q2] = ok(cli('list_blocks', q.id)).blocks.map((x) => x.id);
+  ok(cli('update_block_text', q2, '--old-value', '둘째', '--new-value', '고친 둘째'));
+  const auto = ok(cli('list_page_history', q.id)).snapshots;
+  assert.ok(auto.length >= 1, '자동 기록이 없음');
+  const old = auto.at(-1).id;
+  const preview = (page, sid) => ok(cli('preview_page_history', page, '--snapshot-id', String(sid)));
+  const was = preview(q.id, old).markdown;
+  assert.doesNotMatch(was, /고친 둘째/);
+  const back = ok(cli('restore_page_history', q.id, '--snapshot-id', String(old)));
+  assert.equal(back.restored, old);
+  assert.ok(ok(cli('list_page_history', q.id)).snapshots.some((x) => x.id === back.before), '되돌리기 전 상태가 기록됨');
+  assert.doesNotMatch(ok(cli('read_page', q.id)).markdown, /고친 둘째/);
+  const before = preview(q.id, back.before);
+  assert.match(before.markdown, /첫째[^]*고친 둘째/);
+  assert.ok(Object.values(before.diff_summary).some((n) => n >= 1), JSON.stringify(before.diff_summary));
+  ok(cli('restore_page_history', q.id, '--snapshot-id', String(back.before)));
+  assert.deepEqual(ok(cli('get_blocks', q1, q2)).blocks.map((x) => x.text), ['첫째', '고친 둘째']);
+  assert.equal(cli('preview_page_history', q.id).code, 2, '--snapshot-id 필요');
+
+  // 페이지 기록: 직접 저장 → 고침 → 미리보기 → 되돌리기. 직접 저장은 화면 로그인이 필요해 토큰이면 403이다
   const snap = await api(`/api/pages/${p.id}/history`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  assert.ok(snap.ok || token, '토큰으로는 직접 저장할 수 없다 (자동 기록으로 시험)');
-  ok(cli('update_block_text', b, '--expect', '둘째', '--text', '기록 뒤에 고침'));
-  const hist = ok(cli('list_page_history', p.id));
-  const preview = (x) => ok(cli('preview_page_history', p.id, '--snapshot-id', String(x.id)));
-  const sid = hist.snapshots.find((x) => (snap.ok ? x.reason === 'manual' : /둘째/.test(preview(x).markdown)))?.id;
-  assert.ok(sid !== undefined, '되돌릴 페이지 기록이 없음');
-  const pv = preview({ id: sid });
-  assert.match(pv.markdown, /둘째/);
-  assert.ok(pv.diff_summary.changed >= 1, JSON.stringify(pv.diff_summary));
-  const rs = ok(cli('restore_page_history', p.id, '--snapshot-id', String(sid)));
-  assert.equal(rs.restored, sid);
-  assert.equal(ok(cli('get_blocks', b)).blocks[0].text, '둘째');
-  assert.equal(cli('preview_page_history', p.id).code, 2, '--snapshot-id 필요');
+  const noSnap = Boolean(token) && snap.status === 403;
+  if (!noSnap) assert.ok(snap.ok, `기록 직접 저장 실패: HTTP ${snap.status}`);
+  await t.test('직접 저장한 기록(manual)의 미리보기와 되돌리기', { skip: noSnap && '토큰으로는 페이지 기록을 직접 저장할 수 없음 (HTTP 403). 로컬 모드에서 시험' }, () => {
+    ok(cli('update_block_text', b, '--expect', '둘째', '--text', '기록 뒤에 고침'));
+    const hist = ok(cli('list_page_history', p.id));
+    const sid = hist.snapshots.find((x) => x.reason === 'manual').id;
+    const pv = preview(p.id, sid);
+    assert.match(pv.markdown, /둘째/);
+    assert.ok(pv.diff_summary.changed >= 1, JSON.stringify(pv.diff_summary));
+    const rs = ok(cli('restore_page_history', p.id, '--snapshot-id', String(sid)));
+    assert.equal(rs.restored, sid);
+    assert.equal(ok(cli('get_blocks', b)).blocks[0].text, '둘째');
+    assert.equal(cli('preview_page_history', p.id).code, 2, '--snapshot-id 필요');
+  });
 
   // list_changes --wait-seconds: 다른 곳의 편집을 기다렸다 받는다
   ok(cli('list_changes'));

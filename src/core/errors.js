@@ -40,6 +40,11 @@ const CONFLICT_HINT = '지금 값(current·latest)을 보고 고칠지 다시 �
 /** 이전 값(--old-value)이 지금 값과 다르다. 서버의 409와 같은 종료 코드. details.current는 그대로 --old-value에 넣을 수 있는 지금 값 */
 export const conflict = (message, details, hint = CONFLICT_HINT) => new CliError('conflict', message, { exit: EXIT.CONFLICT, hint, details });
 
+/** 댓글을 읽을 권한이 없는 토큰: 서버가 지금 글을 주지 않아 current가 없다 */
+export const NO_READ_HINT = '지금 댓글 글을 보려면 토큰에 댓글 읽기 권한(comments_read)이 필요합니다. 사용자에게 설정 → 권한 · 외부 접근 탭에서 허용해 달라고 한 뒤 list_comments로 읽고 다시 판단하세요';
+/** 이전 값이 다르지만 지금 값을 볼 권한이 없다 */
+export const hiddenConflict = (message) => conflict(message, { comments_hidden: true }, NO_READ_HINT);
+
 const BY_STATUS = {
   400: ['bad_request', EXIT.BAD_REQUEST, '요청 형식이 잘못됐습니다'],
   401: ['unauthorized', EXIT.AUTH, '인증이 필요합니다', '`mynotions login`으로 토큰을 저장하세요 (또는 --token·MYN_TOKEN). 저장한 토큰이 폐기·만료됐으면 다시 login'],
@@ -56,6 +61,9 @@ const BY_STATUS = {
 export function fromHttp(status, body) {
   const [code, exit, message, hint] = BY_STATUS[status]
     || (status >= 500 ? ['server_error', EXIT.SERVER, '서버 오류'] : ['http_error', EXIT.ERROR, `HTTP ${status}`]);
+  if (status === 409 && body?.comments_hidden) {
+    return Object.assign(hiddenConflict(`${message}: ${body.message || '댓글 읽기 권한(comments_read)이 없어 지금 값을 보여 줄 수 없습니다'}`), { status });
+  }
   let detail = '';
   if (typeof body === 'string') detail = body.trim().slice(0, 500);
   else if (body && typeof body.error === 'string' && body.error !== 'conflict') detail = body.error;

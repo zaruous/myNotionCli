@@ -1,5 +1,5 @@
 // 댓글 명령: 목록·달기·답글·해결·고치기·지우기. 명령 이름은 서버 MCP 도구 이름, 옵션은 서버 필드 > MCP 매개변수 (_ → -)
-import { CliError, conflict, EXIT, usage } from '../core/errors.js';
+import { CliError, conflict, EXIT, NO_READ_HINT, usage } from '../core/errors.js';
 import { plain } from '../core/richtext.js';
 import { boolOpt, checkOld, missingOld, needId, needNew, needOpt, oldNew, pageOf, record } from './common.js';
 
@@ -11,13 +11,27 @@ function threadLines(list) {
   ].join('\n')).join('\n');
 }
 
+/** 댓글 글. 읽기 권한이 없는 토큰에는 서버가 글을 빼고 주므로 빈 글과 구별해 null */
+const textOf = (c) => (c?.text === undefined ? null : plain(c.text));
+
 const summarize = (d) => ({
   id: d.id,
   block_id: d.block_id,
   quote: d.quote ?? null,
   resolved: d.resolved,
-  comments: (d.comments || []).map((c) => ({ id: c.id, text: plain(c.text), created_time: c.created_time })),
+  comments: (d.comments || []).map((c) => ({ id: c.id, text: textOf(c), created_time: c.created_time })),
+  ...(d.comments_hidden ? { comments_hidden: true } : {}),
 });
+
+/** 고치기 전에 토론을 읽는다. 읽을 권한이 없으면(403) 무엇이 필요한지 알리고 멈춘다: 비교하지 않고 고치지 않는다 */
+async function readThreads(ctx, path) {
+  try {
+    return await ctx.client.get(path);
+  } catch (e) {
+    if (e.status !== 403) throw e;
+    throw new CliError('forbidden', '댓글 읽기 권한(comments_read)이 없어 지금 값을 확인하지 못했습니다. 바꾸지 않았습니다', { status: 403, exit: EXIT.AUTH, hint: NO_READ_HINT });
+  }
+}
 
 /** 댓글을 찾을 곳. 서버에는 댓글 ID만으로 읽는 경로가 없어 토론이나 페이지로 찾는다 */
 const WHERE = { 'discussion-id': { type: 'string' }, 'page-id': { type: 'string' } };
@@ -26,8 +40,8 @@ const WHERE_NOTE = '이전 값을 비교하지 않는 서버(v0.1.92까지)에�
 /** 댓글 하나의 지금 글. 찾을 곳을 모르면 null, 알려 준 곳(토론·페이지)에 없으면 not_found */
 async function readComment(ctx, opts, id) {
   let list = [];
-  if (opts['discussion-id'] !== undefined) list = [await ctx.client.get(`/api/discussions/${needId(opts['discussion-id'], 'discussion_id')}`)];
-  else if (opts['page-id'] !== undefined || ctx.session.data.currentPage) list = await ctx.client.get(`/api/pages/${pageOf(ctx, opts['page-id'])}/discussions`);
+  if (opts['discussion-id'] !== undefined) list = [await readThreads(ctx, `/api/discussions/${needId(opts['discussion-id'], 'discussion_id')}`)];
+  else if (opts['page-id'] !== undefined || ctx.session.data.currentPage) list = await readThreads(ctx, `/api/pages/${pageOf(ctx, opts['page-id'])}/discussions`);
   const c = list.flatMap((d) => d.comments || []).find((x) => x.id === id.toLowerCase());
   if (!c && (opts['discussion-id'] !== undefined || opts['page-id'] !== undefined)) throw new CliError('not_found', `댓글이 없습니다 (지워졌거나 다른 곳에 있음): ${id}`, { exit: EXIT.NOT_FOUND, hint: 'list_comments로 댓글 ID와 토론을 확인하세요' });
   return c ? plain(c.text) : null;
@@ -40,8 +54,7 @@ async function readComment(ctx, opts, id) {
 async function guardComment(ctx, tool, opts, id) {
   const old = opts['old-value'];
   if (old === undefined) {
-    let current = null;
-    try { current = await readComment(ctx, opts, id); } catch (e) { if (e.exit !== EXIT.AUTH) throw e; }
+    const current = await readComment(ctx, opts, id);
     throw current === null ? missingOld(undefined, 'list_comments로 지금 글을') : missingOld({ current });
   }
   if (await ctx.client.toolTakes(tool, 'oldValue')) return true;
@@ -59,7 +72,7 @@ export async function deleteComment(ctx, id, old, where = {}) {
 
 /** 토론의 해결 상태를 지금 상태가 old일 때만 바꾼다 (resolve_comment와 그 되돌리기) */
 export async function setResolved(ctx, id, old, resolved) {
-  if (old === undefined || !(await ctx.client.toolTakes('resolve_comment', 'oldValue'))) checkOld(old, (await ctx.client.get(`/api/discussions/${id}`)).resolved);
+  if (old === undefined || !(await ctx.client.toolTakes('resolve_comment', 'oldValue'))) checkOld(old, (await readThreads(ctx, `/api/discussions/${id}`)).resolved);
   return ctx.client.patch(`/api/discussions/${id}`, { resolved, base_resolved: old });
 }
 
@@ -70,7 +83,7 @@ const textsOf = (d) => (d.comments || []).map((c) => plain(c.text));
  * 그사이 달린 답글이나 고친 글을 함께 지우지 않는다. base_texts는 새 서버가 비교하고, 모르는 서버는 무시한다
  */
 export async function deleteDiscussion(ctx, id, old) {
-  const read = async () => textsOf(await ctx.client.get(`/api/discussions/${id}`));
+  const read = async () => textsOf(await readThreads(ctx, `/api/discussions/${id}`));
   const current = await read();
   if (old === undefined) throw missingOld({ current });
   const changed = (now) => conflict('토론의 지금 댓글이 이전 값과 달라 지우지 않았습니다 (개수·순서·글이 모두 같아야 함)', { current: now }, '다른 사람이 쓴 글이 있을 수 있으니 지금 댓글(error.current)을 읽고 다시 판단하세요. 그래도 지워야 하면 그 배열을 --old-value로 delete_discussion에 보내세요');
@@ -78,7 +91,7 @@ export async function deleteDiscussion(ctx, id, old) {
   try {
     await ctx.client.del(`/api/discussions/${id}`, { base_texts: old });
   } catch (e) {
-    if (e.exit !== EXIT.CONFLICT) throw e;
+    if (e.exit !== EXIT.CONFLICT || e.details?.comments_hidden) throw e;
     const now = e.details?.current;
     throw changed(Array.isArray(now) && now.every((x) => typeof x === 'string') ? now : await read());
   }
@@ -172,7 +185,7 @@ export default [
         mine.text = text;
         ctx.dirty = true;
       }
-      ctx.out.ok({ id, discussion_id: d?.id ?? null, text: plain(c?.text) }, () => '고쳤습니다');
+      ctx.out.ok({ id, discussion_id: d?.id ?? null, text: textOf(c) ?? text }, () => '고쳤습니다');
     },
   },
   {
@@ -186,7 +199,7 @@ export default [
     run: async (ctx, { args, opts }) => {
       const id = needId(args.comment_id, 'comment_id');
       const r = await deleteComment(ctx, id, opts['old-value'], opts);
-      ctx.out.ok({ id, deleted: true, discussion: r?.discussion ? summarize(r.discussion) : null }, () => '지웠습니다');
+      ctx.out.ok({ id, deleted: true, discussion: r?.discussion ? summarize({ ...r.discussion, comments_hidden: r.comments_hidden }) : null }, () => '지웠습니다');
     },
   },
   {
