@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { conflict, EXIT, usage } from '../core/errors.js';
 import { isUuid, plain, replaceInRich, summarizeBlock, titleOf, toRich } from '../core/richtext.js';
 import { blockLines } from './pages.js';
-import { boolOpt, checkOld, intOpt, missingOld, needId, needNew, needOpt, oldNew, pageOf, readNode, readStdin, record } from './common.js';
+import { boolOpt, checkOld, intOpt, missingOld, needId, needNew, needOpt, oldNew, pageOf, patchBlock, readNode, readStdin, record } from './common.js';
 
 const FORMATS = ['text', 'markdown'];
 
@@ -13,6 +13,17 @@ function formatOpt(value) {
   if (!FORMATS.includes(value)) throw usage(`--format은 ${FORMATS.join('|')} 중 하나입니다: ${value}`);
   return value;
 }
+
+/** 종류를 서로 바꿀 수 있는 글 블록 (서버 MCP의 TEXT_TYPES) */
+const TEXT_TYPES = ['text', 'header', 'sub_header', 'sub_sub_header', 'header_4', 'toggle', 'to_do', 'bulleted_list', 'numbered_list', 'callout', 'quote', 'code'];
+/** 글(properties.title)이 화면에 나오지 않는 블록: 설명·이름·주소나 하위 블록만 보인다. 북마크는 제목 글이 있어 여기 없다 */
+const NO_TEXT = new Set(['image', 'file', 'video', 'audio', 'pdf', 'embed', 'divider', 'table', 'table_cell', 'column_list', 'column', 'tabs', 'table_of_contents',
+  'breadcrumb', 'alias', 'transclusion_container', 'transclusion_reference', 'front_matter']);
+const normalizeType = (t) => (t === 'header4' ? 'header_4' : t);
+
+/** 이전 값과 비교하는 블록 글: properties.title의 평문 (표 행은 칸을 이은 글). list_blocks가 대신 보여 주는 이미지 설명·북마크 주소는 들어가지 않는다 */
+const textOf = (b) => (b.type === 'table_row' ? summarizeBlock(b).text : titleOf(b));
+const noText = (type) => `글이 없는 블록이라 고칠 수 없습니다: ${type}`;
 
 /** now가 before의 find 한 곳만 repl(인라인 Markdown)로 바꾼 글인지. Markdown은 기호를 빼기만 하므로 새 부분은 repl의 글자를 차례로 골라낸 것이어야 한다 */
 export function onlyReplaced(before, find, repl, now) {
@@ -55,15 +66,16 @@ async function prepareEdits(ctx, edits) {
     };
     const [oldValue, newValue] = [pick('oldValue', spec.old), pick('newValue', spec.new)];
     if (newValue === undefined) fail(i, 'newValue(새 값)가 필요합니다', EXIT.USAGE);
+    if (e.op === 'set_type') return { ...e, oldValue: normalizeType(oldValue), newValue: normalizeType(newValue), type: normalizeType(newValue) };
     return { ...e, oldValue, newValue, ...(spec.old ? { [spec.old]: oldValue } : {}), [spec.new]: newValue };
   });
   const missing = out.map((e, i) => i).filter((i) => EDIT_OPS[edits[i]?.op] && out[i].oldValue === undefined);
-  const compare = out.map((e, i) => i).filter((i) => ['set_type', 'check'].includes(edits[i]?.op));
+  const compare = out.map((e, i) => i).filter((i) => ['set_type', 'check', 'update_text'].includes(edits[i]?.op));
   const ids = [...new Set([...missing, ...compare].map((i) => out[i].block_id).filter(isUuid))];
   const blocks = new Map();
   if (ids.length) {
     const r = await ctx.client.get(`/api/blocks?ids=${ids.join(',')}`);
-    for (const b of r?.blocks || []) blocks.set(b.id, summarizeBlock(b));
+    for (const b of r?.blocks || []) blocks.set(b.id, { ...summarizeBlock(b), text: textOf(b) });
   }
   // 앞 항목이 바꾼 종류·체크를 뒤 항목이 본다 (서버의 검증과 같은 차례)
   out.forEach((e, i) => {
@@ -72,6 +84,10 @@ async function prepareEdits(ctx, edits) {
     if (!Object.hasOwn(EDIT_OPS, op ?? '')) return;
     if (b && op === 'check' && b.type !== 'to_do') {
       fail(i, `할 일 블록이 아닙니다: ${b.type}`, EXIT.USAGE);
+      return;
+    }
+    if (b && op === 'update_text' && NO_TEXT.has(b.type)) {
+      fail(i, noText(b.type), EXIT.USAGE);
       return;
     }
     const current = b && (op === 'set_type' ? b.type : op === 'check' ? Boolean(b.checked) : b.text);
@@ -163,7 +179,7 @@ export default [
     options: { ...oldNew({ expect: 'old-value', text: 'new-value' }), markdown: { type: 'string' } },
     usage: 'update_block_text <block_id|page_id> --old-value <지금 글 전체> --new-value <새 글> [--markdown true]',
     summary: '블록 글(페이지면 제목) 전체 바꾸기. 지금 글이 --old-value와 같을 때만 바꾼다. 일부만 고칠 때는 replace_in_block',
-    note: '--old-value는 읽은 지금 글 전체(list_blocks·get_blocks의 text, 빈 블록이면 ""). --markdown true면 --new-value를 인라인 Markdown(**굵게**, [링크](주소) 등)으로. 아니면 평문이라 기존 서식이 지워진다. 예전 이름 --expect(이전 값)·--text(새 값)도 받는다',
+    note: '--old-value는 읽은 지금 글 전체(list_blocks·get_blocks의 text, 빈 블록이면 ""). 서식을 뺀 블록 글과 비교하고, 글이 없는 블록(이미지·파일·구분선 등)은 거절한다. 북마크는 제목 글이고, 제목이 없어 list_blocks의 text에 주소가 나오면 이전 값은 ""다. --markdown true면 --new-value를 인라인 Markdown(**굵게**, [링크](주소) 등)으로. 아니면 평문이라 기존 서식이 지워진다. 예전 이름 --expect(이전 값)·--text(새 값)도 받는다',
     run: async (ctx, { args, opts }) => {
       const id = needId(args.block_id, 'block_id');
       const text = needNew(opts);
@@ -171,6 +187,7 @@ export default [
       const md = boolOpt(opts.markdown, 'markdown', false);
       const d = await readNode(ctx, id);
       if (d.page.type === 'table_row') throw usage('표 행은 replace_in_block으로 칸 글을 고칩니다');
+      if (NO_TEXT.has(d.page.type)) throw usage(noText(d.page.type), '이미지·파일의 설명과 주소는 웹 화면에서 고치세요', { latest: summarizeBlock(d.page) });
       const before = d.page.properties?.title || [];
       checkOld(old, plain(before), { latest: summarizeBlock(d.page) });
       let after = toRich(text);
@@ -182,7 +199,7 @@ export default [
         undoable = typeof r?.text === 'string';
         after = toRich(undoable ? r.text : text);
       } else {
-        await ctx.client.patch(`/api/blocks/${id}`, { title: after, base_title: toRich(old) });
+        await patchBlock(ctx, id, { title: after, base_title: toRich(old) }, textOf);
       }
       if (undoable) record(ctx, { op: 'set_text', id, before, after, label: `글 바꾸기: ${old.slice(0, 30)}` });
       ctx.out.ok({ id, text: plain(after), previous: old }, (x) => `바꿨습니다: ${JSON.stringify(x.previous)} → ${JSON.stringify(x.text)}`);
@@ -203,7 +220,8 @@ export default [
       const md = boolOpt(opts['replace-markdown'], 'replace-markdown', false);
       const { page: block } = await readNode(ctx, id);
       const now = summarizeBlock(block);
-      const details = { current: now.text, latest: now };
+      if (NO_TEXT.has(block.type)) throw usage(noText(block.type), '이미지·파일의 설명과 주소는 웹 화면에서 고치세요', { latest: now });
+      const details = { current: textOf(block), latest: now };
       if (find === undefined) throw missingOld(details, '지금 글(error.current)에서 바꿀 부분을');
       if (!find) throw usage('--old-value가 비어 있습니다', '바꿀 부분의 지금 글을 주세요', details);
       // 표 행은 칸마다, 그 밖은 블록 글에서 찾는다
@@ -224,9 +242,9 @@ export default [
         // 서버는 바꿀 부분만 비교한다. 그사이 블록의 다른 곳이 바뀌었으면 되돌릴 때 그 편집을 덮으므로 기록하지 않는다
         undoable = onlyReplaced(plain(before), find, repl, text);
       } else if (key === 'title') {
-        await ctx.client.patch(`/api/blocks/${id}`, { title: after, base_title: before });
+        await patchBlock(ctx, id, { title: after, base_title: before }, textOf);
       } else {
-        await ctx.client.patch(`/api/blocks/${id}`, { properties: { [key]: after }, base_properties: { [key]: before } });
+        await patchBlock(ctx, id, { properties: { [key]: after }, base_properties: { [key]: before } }, textOf);
       }
       const label = `글 바꾸기: ${find.slice(0, 20)} → ${repl.slice(0, 20)}`;
       if (undoable) record(ctx, key === 'title' ? { op: 'set_text', id, before, after, label } : { op: 'props', id, before: { [key]: before }, after: { [key]: after }, label });
@@ -266,22 +284,21 @@ export default [
     options: oldNew({ type: 'new-value' }),
     usage: 'set_block_type <block_id> --old-value <지금 종류> --new-value <text|header|sub_header|sub_sub_header|bulleted_list|numbered_list|to_do|toggle|quote|callout|code …>',
     summary: '블록 종류 바꾸기 (글·하위 블록은 그대로). 지금 종류가 --old-value와 같을 때만. session_undo로 되돌릴 수 있다',
-    note: '지금 종류는 list_blocks·get_blocks의 type. 예전 이름 --type(새 값)도 받는다',
+    note: '지금 종류는 list_blocks·get_blocks의 type. 글 블록끼리만 바꾼다 (표·페이지·이미지 같은 구조 블록은 거절). 예전 이름 --type(새 값)도 받는다',
     run: async (ctx, { args, opts }) => {
       const id = needId(args.block_id, 'block_id');
-      const type = needNew(opts);
-      if (!/^[a-z_]+[0-9]?$/.test(type)) throw usage(`종류 이름이 아닙니다: ${type}`);
-      if (['page', 'collection_view'].includes(type)) throw usage(`${type}로는 바꿀 수 없습니다`, '페이지·데이터베이스는 웹 화면에서 만드세요');
+      const type = normalizeType(needNew(opts));
+      if (!TEXT_TYPES.includes(type)) throw usage(`바꿀 수 있는 종류가 아닙니다: ${type}`, `글 블록끼리만 바꿉니다: ${TEXT_TYPES.join(', ')}`);
       const d = await readNode(ctx, id);
       const before = d.page.type;
-      if (['page', 'collection_view'].includes(before)) throw usage(`${before} 블록의 종류는 바꿀 수 없습니다`);
-      checkOld(opts['old-value'], before, { latest: summarizeBlock(d.page) });
+      if (!TEXT_TYPES.includes(before)) throw usage(`${before} 블록의 종류는 바꿀 수 없습니다`, `글 블록끼리만 바꿉니다: ${TEXT_TYPES.join(', ')}`, { latest: summarizeBlock(d.page) });
+      checkOld(normalizeType(opts['old-value']), before, { latest: summarizeBlock(d.page) });
       if (before === type) {
         ctx.out.ok({ id, type: before, previous: before, changed: false }, () => `이미 ${before}입니다`);
         return;
       }
       // base_type은 새 서버만 비교한다 (v0.1.92까지는 무시하므로 위에서 먼저 비교)
-      await ctx.client.patch(`/api/blocks/${id}`, { type, base_type: before });
+      await patchBlock(ctx, id, { type, base_type: before }, (b) => b.type);
       record(ctx, { op: 'set_type', id, before, after: type, label: `종류 바꾸기: ${before} → ${type}` });
       ctx.out.ok({ id, type, previous: before, changed: true }, (x) => `종류: ${x.previous} → ${x.type}`);
     },
@@ -330,7 +347,7 @@ export default [
       if (latest.type !== 'to_do') throw usage(`할 일 블록이 아닙니다: ${latest.type}`, undefined, { latest });
       checkOld(old, latest.checked, { latest });
       // base_checked·base_type은 새 서버만 비교한다 (v0.1.92까지는 무시하므로 위에서 먼저 비교)
-      await ctx.client.patch(`/api/blocks/${id}`, { checked, base_checked: old, base_type: 'to_do' });
+      await patchBlock(ctx, id, { checked, base_checked: old, base_type: 'to_do' }, (b) => plain(b.properties?.checked) === 'Yes');
       record(ctx, { op: 'check', id, before: old, after: checked, label: `${checked ? '체크' : '체크 해제'}: ${titleOf(d.page).slice(0, 30)}` });
       ctx.out.ok({ id, checked, previous: old }, (x) => (x.checked ? '☑ 체크했습니다' : '☐ 체크를 풀었습니다'));
     },

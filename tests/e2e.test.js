@@ -1,4 +1,5 @@
 // E2E: 진짜 My Notions 서버(MYN_TEST_EXE, 또는 MYN_SERVER_REPO·옆 폴더 ../my_notions의 target/{release,debug}/my_notions)를 임시 DB·빈 포트로 띄우고 CLI를 프로세스로 실행한다.
+// 밖에서 띄운 시험 서버로 돌리려면 MYN_TEST_SERVER(주소)와 MYN_TEST_TOKEN(임시 토큰)을 준다. 그때는 서버를 띄우지 않고, 만든 페이지는 끝나면 휴지통으로 옮긴다.
 // 운영 서버는 절대 건드리지 않는다. 바이너리가 없으면 건너뛴다 (cargo build 먼저).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_SERVER } from '../src/core/client.js';
 import { maskToken } from '../src/core/credentials.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -22,7 +24,16 @@ const exe = process.env.MYN_TEST_EXE || ['release', 'debug']
 let server;
 let base;
 let tmp;
-const skip = exe ? false : 'my_notions 바이너리가 없습니다 (cargo build)';
+const external = (process.env.MYN_TEST_SERVER || '').trim().replace(/\/+$/, '');
+const token = external ? (process.env.MYN_TEST_TOKEN || '').trim() : '';
+if (external && new URL(external).host === new URL(DEFAULT_SERVER).host) throw new Error('MYN_TEST_SERVER가 운영 서버입니다. 시험 서버만 쓰세요');
+const skip = exe || external ? false : 'my_notions 바이너리가 없습니다 (cargo build)';
+const created = []; // 외부 서버에서 끝나고 치울 페이지
+
+/** CLI를 거치지 않는 요청 (사용자 화면의 편집을 흉내 낸다) */
+const api = (p, init = {}) => fetch(base + p, { ...init, headers: { ...init.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+/** CLI 프로세스의 환경: 개발자 PC의 토큰·설정은 쓰지 않는다. 시험 토큰은 명령줄에 남지 않게 환경 변수로 */
+const cliEnv = () => ({ ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: token, MY_NOTIONS_TOKEN: '', MYN_SERVER: '', MYN_NO_UPDATE_CHECK: '1' });
 
 const freePort = () => new Promise((resolve) => {
   const s = net.createServer();
@@ -32,6 +43,11 @@ const freePort = () => new Promise((resolve) => {
 before(async () => {
   if (skip) return;
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-e2e-'));
+  if (external) {
+    base = external;
+    assert.ok((await fetch(`${base}/getStatus`)).ok, 'MYN_TEST_SERVER에 닿지 않습니다');
+    return;
+  }
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   const env = { ...process.env };
@@ -51,6 +67,7 @@ ${log.slice(-2000)}`);
 });
 
 after(() => {
+  if (external && base) for (const id of created) cli('delete_block', id);
   server?.kill();
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
@@ -59,11 +76,12 @@ after(() => {
 function cli(...args) {
   const r = spawnSync(process.execPath, [bin, ...args, '--server', base, '--json'], {
     encoding: 'utf8',
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_SERVER: '', MYN_NO_UPDATE_CHECK: '1' },
+    env: cliEnv(),
   });
   const first = r.stdout.trim().split('\n').at(-1);
   let body = null;
   try { body = JSON.parse(first); } catch { /* 글 출력 */ }
+  if (args[0] === 'create_page' && body?.data?.id) created.push(body.data.id);
   return { code: r.status, body, stdout: r.stdout, stderr: r.stderr };
 }
 const ok = (r) => { assert.equal(r.code, 0, r.stdout + r.stderr); return r.body.data; };
@@ -143,6 +161,12 @@ test('댓글: 달기·답글·해결·목록', { skip }, () => {
   assert.equal(ok(cli('list_comments'))[0].comments.length, 2);
   ok(cli('delete_comment', x.id, '--old-value', '지울 답글'));
   assert.equal(ok(cli('list_comments'))[0].comments.length, 1);
+  // 토론 전체: 댓글이 모두 같을 때만
+  ok(cli('reply_comment', d.id, '--text', '답글'));
+  const thread = cli('delete_discussion', d.id, '--old-value', '["검토 부탁"]');
+  assert.deepEqual([thread.code, thread.body.error.current], [5, ['검토 부탁', '답글']]);
+  ok(cli('delete_discussion', d.id, '--old-value', JSON.stringify(thread.body.error.current)));
+  assert.equal(ok(cli('list_comments')).length, 0);
 });
 
 test('search', { skip }, () => {
@@ -155,7 +179,7 @@ test('changes since: 다른 곳(사용자 화면)의 변경만 보인다', { ski
   ok(cli('list_changes')); // 지금까지의 것 비우기
   ok(cli('add_block', '.', '--text', 'CLI가 쓴 줄'));
   const para = blocks.find((b) => b.type === 'text');
-  const res = await fetch(`${base}/api/blocks/${para.id}`, {
+  const res = await api(`/api/blocks/${para.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ title: [['사용자 편집']] }),
   });
   assert.ok(res.ok);
@@ -168,13 +192,13 @@ test('changes since: 다른 곳(사용자 화면)의 변경만 보인다', { ski
 test('changes watch: 외부 편집을 기다렸다 받는다', { skip }, async () => {
   const para = blocks.find((b) => b.type === 'text');
   const child = spawn(process.execPath, [bin, 'watch_changes', '--count', '1', '--wait', '10', '--server', base, '--json'], {
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
+    env: cliEnv(),
   });
   let out = '';
   child.stdout.on('data', (c) => { out += c; });
   const done = new Promise((r) => child.on('close', r));
   await new Promise((r) => setTimeout(r, 800));
-  await fetch(`${base}/api/blocks/${para.id}`, {
+  await api(`/api/blocks/${para.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ title: [['실시간 편집']] }),
   });
   const code = await done;
@@ -199,10 +223,10 @@ test('표·이미지 요약 및 changes --page .(중첩 표 행 편집 감지·�
   ok(cli('list_changes', '--page-id', '.')); // 기준 갱신
 
   const colKey = Object.keys(row.cells)[0];
-  await fetch(`${base}/api/blocks/${otherBlock.id}`, {
+  await api(`/api/blocks/${otherBlock.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ title: [['다른 페이지 수정']] }),
   });
-  await fetch(`${base}/api/blocks/${row.id}`, {
+  await api(`/api/blocks/${row.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ properties: { [colKey]: [['배']] } }),
   });
   const since = ok(cli('list_changes', '--page-id', '.'));
@@ -210,13 +234,13 @@ test('표·이미지 요약 및 changes --page .(중첩 표 행 편집 감지·�
   assert.ok(since.changes.every((c) => c.block !== otherBlock.id), JSON.stringify(since));
 
   const child = spawn(process.execPath, [bin, 'watch_changes', '--page-id', '.', '--count', '1', '--wait', '10', '--server', base, '--json'], {
-    env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
+    env: cliEnv(),
   });
   let out = '';
   child.stdout.on('data', (c) => { out += c; });
   const done = new Promise((r) => child.on('close', r));
   await new Promise((r) => setTimeout(r, 800));
-  await fetch(`${base}/api/blocks/${row.id}`, {
+  await api(`/api/blocks/${row.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ properties: { [colKey]: [['포도']] } }),
   });
   assert.equal(await done, 0, out);
@@ -225,7 +249,7 @@ test('표·이미지 요약 및 changes --page .(중첩 표 행 편집 감지·�
 });
 
 test('db: 행 추가, --title·--set 수정, undo 복원 및 외부 편집 409 충돌', { skip }, async () => {
-  const created = await fetch(`${base}/api/pages/${pageId}/blocks`, {
+  const db = await api(`/api/pages/${pageId}/blocks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -234,32 +258,36 @@ test('db: 행 추가, --title·--set 수정, undo 복원 및 외부 편집 409 �
       format: {
         collection_schema: {
           title: { name: '이름', type: 'title' },
+          t1: { name: '메모', type: 'text' },
           s1: { name: '상태', type: 'select', options: [{ id: 'o1', value: '진행' }, { id: 'o2', value: '완료' }] },
         },
         collection_views: [{ id: 'v1', type: 'table', name: '표' }],
       },
     }),
   }).then((r) => r.json());
-  assert.ok(ok(cli('list_databases')).some((d) => d.id === created.id));
+  assert.ok(ok(cli('list_databases')).some((d) => d.id === db.id));
 
-  const row = ok(cli('add_database_row', created.id, '--title', '첫 작업', '--set', '상태=진행'));
+  const row = ok(cli('add_database_row', db.id, '--title', '첫 작업', '--set', '상태=진행'));
   assert.equal(cli('update_database_row', row.id, '--set', '이름=틀린방식').code, 2);
+  const rich = [['굵은', [['b']]], [' 글']];
+  assert.ok((await api(`/api/blocks/${row.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ properties: { t1: rich } }) })).ok);
   const none = cli('update_database_row', row.id, '--set', '상태=완료');
   assert.deepEqual([none.code, none.body.error.current], [2, { 상태: '진행' }]);
-  const was = ok(cli('read_database', created.id)).rows[0].values;
+  const was = ok(cli('read_database', db.id)).rows[0].values;
   assert.equal(cli('update_database_row', row.id, '--old-value', '{"상태":"완료"}', '--new-value', '{"상태":"진행"}').code, 5);
-  ok(cli('update_database_row', row.id, '--old-value', JSON.stringify(was), '--title', '고친 작업', '--set', '상태=완료'));
+  ok(cli('update_database_row', row.id, '--old-value', JSON.stringify(was), '--new-value', JSON.stringify({ ...was, 이름: '고친 작업', 상태: '완료' })));
+  assert.deepEqual((await (await api(`/api/pages/${row.id}?blocks=false`)).json()).page.properties.t1, rich, '같은 값은 다시 쓰지 않아 서식이 남는다');
 
-  let shown = ok(cli('read_database', created.id));
-  assert.deepEqual(shown.rows[0].values, { 이름: '고친 작업', 상태: '완료' });
+  let shown = ok(cli('read_database', db.id));
+  assert.deepEqual(shown.rows[0].values, { 이름: '고친 작업', 메모: '굵은 글', 상태: '완료' });
 
   ok(cli('session_undo'));
-  shown = ok(cli('read_database', created.id));
-  assert.deepEqual(shown.rows[0].values, { 이름: '첫 작업', 상태: '진행' });
+  shown = ok(cli('read_database', db.id));
+  assert.deepEqual(shown.rows[0].values, { 이름: '첫 작업', 메모: '굵은 글', 상태: '진행' });
 
   // 다시 고친 뒤 외부에서 값을 바꾸면 undo가 base_properties 불일치로 409(종료 5)로 멈춰 덮어쓰지 않는다
   ok(cli('update_database_row', row.id, '--old-value', '{"상태":"진행"}', '--new-value', '{"상태":"완료"}'));
-  await fetch(`${base}/api/blocks/${row.id}`, {
+  await api(`/api/blocks/${row.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' },
     body: JSON.stringify({ properties: { s1: [['o1']] } }),
@@ -291,7 +319,7 @@ test('page delete + undo', { skip }, () => {
   ok(cli('read_page', pageId));
 });
 
-test('login / whoami / logout (로컬 모드는 토큰을 검사하지 않아 형식만 본다)', { skip }, () => {
+test('login / whoami / logout (로컬 모드는 토큰을 검사하지 않아 형식만 본다)', { skip: skip || (external ? '로컬 모드 서버에서만' : false) }, () => {
   const t = `mnt_${'c'.repeat(64)}`;
   assert.equal(cli('login', '--token', 'nope').code, 2);
   const d = ok(cli('login', '--token', t));
@@ -371,7 +399,7 @@ test('에이전트 사용성: 구역 읽기·조건 검색·앞에 넣기·서�
 
   // doctor: 로컬 모드는 인증이 필요 없다
   const doc = ok(cli('doctor'));
-  assert.deepEqual([doc.ok, doc.network.ok, doc.auth.status], [true, true, 'not_required']);
+  assert.deepEqual([doc.ok, doc.network.ok, doc.auth.status], [true, true, token ? 'valid' : 'not_required']);
 });
 
 test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지통·페이지 기록·변경 기다리기·Markdown 서식 쓰기', { skip }, async () => {
@@ -399,8 +427,10 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
   assert.equal(ok(cli('get_blocks', a)).blocks[0].text, '1째');
   assert.equal(ok(cli('get_blocks', b)).blocks[0].type, 'quote');
   const bad = cli('batch_edit', '--edits', JSON.stringify([{ op: 'replace', block_id: a, oldValue: '없는 글', newValue: 'x' }]));
-  assert.equal(bad.code, 9);
-  assert.equal(bad.body.error.results[0].ok, false);
+  assert.equal(bad.code, 5);
+  assert.deepEqual([bad.body.error.results[0].ok, bad.body.error.results[0].current], [false, '1째']);
+  assert.equal(cli('batch_edit', '--edits', JSON.stringify([{ op: 'update_text', block_id: a, oldValue: '옛 글', newValue: 'x' }])).code, 5);
+  assert.equal(cli('batch_edit', '--edits', JSON.stringify([{ op: 'delete', block_id: '00000000-0000-4000-8000-000000000000' }])).code, 9, '다른 검증 오류');
   assert.equal(cli('batch_edit', '--edits', JSON.stringify([{ op: 'replace', block_id: a, before_text: '1', replace_text: 'x' }, { op: 'set_type', block_id: b, type: 'text' }])).code, 2, '이전 값 없음');
   assert.equal(cli('batch_edit', '--edits', JSON.stringify([{ op: 'set_type', block_id: b, oldValue: 'text', newValue: 'header' }])).code, 5);
   assert.equal(ok(cli('get_blocks', a)).blocks[0].text, '1째', '틀린 일괄 수정은 아무것도 바꾸지 않는다');
@@ -433,12 +463,14 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
   assert.ok(!ok(cli('list_trash')).pages.some((x) => x.id === child.id));
 
   // 페이지 기록: 직접 저장 → 고침 → 미리보기 → 되돌리기
-  const snap = await fetch(`${base}/api/pages/${p.id}/history`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  assert.ok(snap.ok);
+  const snap = await api(`/api/pages/${p.id}/history`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.ok(snap.ok || token, '토큰으로는 직접 저장할 수 없다 (자동 기록으로 시험)');
   ok(cli('update_block_text', b, '--expect', '둘째', '--text', '기록 뒤에 고침'));
   const hist = ok(cli('list_page_history', p.id));
-  const sid = hist.snapshots.find((x) => x.reason === 'manual').id;
-  const pv = ok(cli('preview_page_history', p.id, '--snapshot-id', String(sid)));
+  const preview = (x) => ok(cli('preview_page_history', p.id, '--snapshot-id', String(x.id)));
+  const sid = hist.snapshots.find((x) => (snap.ok ? x.reason === 'manual' : /둘째/.test(preview(x).markdown)))?.id;
+  assert.ok(sid !== undefined, '되돌릴 페이지 기록이 없음');
+  const pv = preview({ id: sid });
   assert.match(pv.markdown, /둘째/);
   assert.ok(pv.diff_summary.changed >= 1, JSON.stringify(pv.diff_summary));
   const rs = ok(cli('restore_page_history', p.id, '--snapshot-id', String(sid)));
@@ -449,12 +481,12 @@ test('MCP와 같은 이름 (0.2.0): 블록 옮기기+undo·일괄 수정·휴지
   // list_changes --wait-seconds: 다른 곳의 편집을 기다렸다 받는다
   ok(cli('list_changes'));
   ok(cli('list_changes'));
-  setTimeout(() => fetch(`${base}/api/blocks/${a}`, {
+  setTimeout(() => api(`/api/blocks/${a}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Tab-Id': 'browser-tab' }, body: JSON.stringify({ title: [['기다린 편집']] }),
   }), 700);
   const waited = await new Promise((resolve) => {
     const proc = spawn(process.execPath, [bin, 'list_changes', '--wait-seconds', '10', '--server', base, '--json'], {
-      env: { ...process.env, MYN_SESSION: path.join(tmp, 'session.json'), MYN_CREDENTIALS: path.join(tmp, 'credentials.json'), MYN_TOKEN: '', MY_NOTIONS_TOKEN: '', MYN_NO_UPDATE_CHECK: '1' },
+      env: cliEnv(),
     });
     let out = '';
     proc.stdout.on('data', (d) => { out += d; });

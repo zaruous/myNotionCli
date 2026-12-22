@@ -46,14 +46,14 @@ CLI가 부르는 서버 API와, 그 API의 동작 규칙을 정리했습니다. 
 | `list_databases` | `GET /api/databases` | |
 | `read_database` | `GET /api/databases/:id` | `{database, rows}` |
 | `add_database_row` | `POST /api/pages/:db/blocks` | `{type:"page", title, properties}` |
-| `update_database_row` | `PATCH /api/blocks/:row` | `{title?, properties?, base_title?, base_properties?}`. 먼저 `GET /api/pages/:row`의 스키마로 이전 값을 비교 |
+| `update_database_row` | `PATCH /api/blocks/:row` | `{title?, properties?, base_title?, base_properties?}`. 먼저 `GET /api/pages/:row`의 스키마로 이전 값을 비교. 지금 값과 같은 새 값은 기준 값으로만 보내고, 모두 같으면 `PATCH`하지 않음 |
 | `list_comments` | `GET /api/pages/:id/discussions` | |
 | `add_comment` | `POST /api/pages/:id/discussions` | `{text, block_id?}` |
 | `reply_comment` | `POST /api/discussions/:id/comments` | |
 | `resolve_comment` | `PATCH /api/discussions/:id` | `{resolved, base_resolved}`. 서버가 비교하지 않으면 먼저 `GET /api/discussions/:id` |
 | `edit_comment` | `PATCH /api/comments/:id` | `{text, base_text}`. 서버가 비교하지 않으면 먼저 토론을 읽음 |
 | `delete_comment` | MCP `delete_comment` `{comment_id, oldValue}` | 서버 도구가 `oldValue`를 받지 않으면 토론을 읽어 비교한 뒤 `DELETE /api/comments/:id` |
-| `delete_discussion` | `DELETE /api/discussions/:id` | |
+| `delete_discussion` | `DELETE /api/discussions/:id` | `{base_texts}`(댓글 글을 순서대로). 먼저 `GET /api/discussions/:id`로 비교. `base_texts`를 모르는 서버는 무시한다 |
 | `list_trash` | MCP `list_trash` | |
 | `list_page_history` | MCP `list_page_history` | |
 | `preview_page_history` | MCP `preview_page_history` | |

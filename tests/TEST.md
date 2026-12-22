@@ -44,13 +44,16 @@ npm run test:e2e     # E2E만
 
 | 대상 | 확인하는 것 |
 |---|---|
-| 고치는 명령 8개 (+표 행) | 이전 값 없음(2)·다름(5)이면 아무것도 안 바뀌고 `error.current`, 맞으면 기준 값과 함께 저장, 예전 이름 별칭, 같은 값을 두 이름으로 주면 거절 |
-| 409 | CLI가 읽은 뒤 쓰기 직전에 바뀐 경우 명령마다 종료 5, 기록하지 않음 |
+| 고치는 명령 9개 (+표 행) | 이전 값 없음(2)·다름(5)이면 아무것도 안 바뀌고 `error.current`, 맞으면 기준 값과 함께 저장, 예전 이름 별칭, 같은 값을 두 이름으로 주면 거절 |
+| 409 | CLI가 읽은 뒤 쓰기 직전에 바뀐 경우 명령마다 종료 5와 `error.current`, 기록하지 않음 |
 | `--force` | 모든 명령에서 요청 없이 거절 |
-| `batch_edit` | 이전 값 없음·다름이면 보내지 않음(`error.results[].current`), 앞 항목이 바꾼 종류·체크를 뒤 항목이 봄, 새 이름과 예전 이름을 함께 보냄 |
-| `update_database_row` | 바꾸는 속성마다 이전 값, 준 이전 값은 모두 비교, 값 모양(☑·`null`·배열·숫자) |
-| `edit_comment`·`delete_comment` | 댓글이 있는 곳을 모르면 v0.1.92에서는 바꾸지 않음 |
-| `session_undo` | 체크·종류·표 행·해결·답글·새 토론을 되돌리되 그사이 바뀌었으면 멈춤, 0.2.x 기록 |
+| `batch_edit` | 이전 값 없음·다름이면 보내지 않음(`error.results[].current`), 앞 항목이 바꾼 종류·체크를 뒤 항목이 봄, 새 이름과 예전 이름을 함께 보냄. 서버의 불일치 오류는 종료 5와 항목별 `current`, 다른 검증 오류는 9 |
+| `update_database_row` | 같은 값은 보내지 않아 서식·파일 링크가 남음(모두 같으면 쓰지 않음), 자동 속성·파일 거절, 다중 선택·관계의 순서, 바꾸는 속성마다 이전 값, 준 이전 값은 모두 비교, 값 모양(☑·`null`·배열·숫자) |
+| 새 값의 모양 | 숫자·날짜·객체·배열·관계를 서버와 같은 규칙으로 검사 |
+| 글이 없는 블록 | 글 쓰기 거절, 북마크는 제목으로 비교, 종류는 글 블록끼리만 |
+| `delete_discussion` | 댓글의 개수·순서·글이 하나라도 다르면 지우지 않음, `error.current`를 그대로 다시 보낼 수 있음 |
+| `edit_comment`·`delete_comment` | 지워진 댓글은 종료 3. 댓글이 있는 곳을 모르면 v0.1.92에서는 바꾸지 않음 |
+| `session_undo` | 체크·종류·표 행·해결·답글·새 토론을 되돌리되 그사이 바뀌었으면 멈춤, 0.2.x 기록. 이미 지워진 댓글·토론의 기록은 빼고 앞 작업을 되돌림 |
 
 ## E2E 테스트 (`e2e.test.js`)
 
@@ -60,6 +63,13 @@ npm run test:e2e     # E2E만
   3. 옆 폴더 `../my_notions`
   - 바이너리 경로는 `MYN_TEST_EXE`로 바꿀 수 있습니다.
   - 바이너리가 없으면 건너뜁니다.
+- **밖에서 띄운 시험 서버**로 돌리려면 주소와 임시 토큰을 환경 변수로 줍니다. 그러면 바이너리를 찾거나 띄우지 않습니다.
+  ```bash
+  MYN_TEST_SERVER=http://<시험 서버> MYN_TEST_TOKEN=<임시 토큰> npm run test:e2e
+  ```
+  - 토큰은 시험용 사용자의 것으로, 모든 권한이 있어야 합니다. 인증이 없는 서버면 비워 둡니다.
+  - CLI 기본 서버 주소면 시작하지 않습니다. 같은 운영 서버의 다른 주소(내부 IP 등)는 알아보지 못하니 주소를 꼭 확인하세요. 만든 페이지는 끝날 때 휴지통으로 옮깁니다.
+  - `login`/`logout` 시나리오는 로컬 모드에서만 돌립니다. 주소와 토큰은 저장소에 적지 않습니다.
 - CLI는 `--server http://127.0.0.1:<포트> --json`과 임시 세션 파일로 실행합니다. 운영 서버에는 닿지 않습니다.
 
 | 시나리오 | 확인하는 것 |
@@ -82,13 +92,13 @@ npm run test:e2e     # E2E만
 | MCP와 같은 이름 (0.2.0) | `move_block`+`session_undo`, `batch_edit`(성공·검증 실패 시 아무것도 안 바뀜·`error.results`), `update_block_text --markdown true`·`replace_in_block --replace-markdown true`(+undo), `list_blocks --format markdown`, `check_block --old-value true --checked false`, `list_pages --parent-id --offset`, `list_trash`→`restore_block`, `list_page_history`→`preview_page_history`→`restore_page_history`, `list_changes --wait-seconds`, `resolve_comment --old-value true --resolved false` |
 
 - 서버 바이너리는 `target/release`와 `target/debug` 중 **더 최근에 빌드한 것**을 씁니다 (오래된 release가 남아 새 서버 기능을 시험하지 못하는 일을 막는다).
-- CLI 프로세스의 `MYN_TOKEN`·`MY_NOTIONS_TOKEN`·`MYN_SERVER`는 비워 실행합니다 (개발자 PC의 실제 토큰을 쓰지 않게).
+- CLI 프로세스의 `MYN_TOKEN`·`MY_NOTIONS_TOKEN`·`MYN_SERVER`는 비워 실행합니다 (개발자 PC의 실제 토큰을 쓰지 않게. `MYN_TEST_SERVER`를 줬을 때만 `MYN_TEST_TOKEN`을 씀).
 
 ## 최근 결과 (2026-12-22, Windows, Node, v0.3.0)
 
 ```
-ℹ tests 76
-ℹ pass 76
+ℹ tests 88
+ℹ pass 88
 ℹ fail 0
 ```
 

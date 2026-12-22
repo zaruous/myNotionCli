@@ -2,10 +2,15 @@
 import { CliError, conflict, EXIT, usage } from '../core/errors.js';
 import { plain } from '../core/richtext.js';
 import { table } from '../utils/output.js';
-import { deleteComment, deleteOwnDiscussion, setResolved } from './comments.js';
+import { deleteComment, deleteDiscussion, setResolved } from './comments.js';
 import { intOpt } from './common.js';
 
 const UNDO_HINT = '사용자가 바꾼 것일 수 있으니 확인하세요. 이 기록은 남아 있습니다';
+
+/** 댓글·토론은 지우면 되살릴 수 없어, 없어졌으면 이 기록은 다시 시도해도 되돌릴 수 없다 */
+const COMMENT_OPS = ['comment_add', 'comment_reply', 'resolve'];
+
+const unknownText = (how) => conflict('예전 버전의 기록이라 단 글이 그대로인지 확인할 수 없어 지우지 않고 기록에서만 뺐습니다', { dropped: true }, how);
 
 /** 기록 하나를 되돌린다. 되돌릴 때도 덮어쓰기 방지를 지킨다 (그사이 사용자가 고쳤으면 409) */
 export async function undoOne(ctx, op) {
@@ -61,10 +66,11 @@ export async function undoOne(ctx, op) {
       return '값을 되돌렸습니다';
     }
     case 'comment_add':
-      await deleteOwnDiscussion(ctx, op.id, op.text);
+      if (op.text === undefined) throw unknownText('list_comments로 지금 댓글을 확인하고 delete_discussion <discussion_id> --old-value <댓글 글의 JSON 배열>로 지우세요');
+      await deleteDiscussion(ctx, op.id, [op.text]);
       return '단 댓글 토론을 지웠습니다';
     case 'comment_reply':
-      if (op.text === undefined) throw conflict('예전 버전의 기록이라 답글이 그대로인지 확인할 수 없어 지우지 않았습니다', undefined, 'list_comments로 지금 글을 확인하고 delete_comment <comment_id> --old-value <지금 글>로 지우세요');
+      if (op.text === undefined) throw unknownText('list_comments로 지금 글을 확인하고 delete_comment <comment_id> --old-value <지금 글>로 지우세요');
       await deleteComment(ctx, op.id, op.text, { 'discussion-id': op.discussion_id });
       return '단 답글을 지웠습니다';
     case 'resolve':
@@ -124,7 +130,23 @@ export default [
           break;
         }
         const op = hist[idx];
-        const message = await undoOne(ctx, op);
+        let message;
+        try {
+          message = await undoOne(ctx, op);
+        } catch (e) {
+          // 다시 해도 안 되는 기록은 빼서, 그 앞의 작업을 되돌릴 수 있게 한다
+          const gone = e.code === 'not_found' && COMMENT_OPS.includes(op.op);
+          if (gone) {
+            e.message = `이미 지워진 댓글·토론이라 되돌릴 것이 없어 기록에서 뺐습니다: ${op.label || op.op}`;
+            e.hint = '앞 작업을 되돌리려면 session_undo를 다시 실행하세요';
+            e.details = { dropped: true };
+          }
+          if (e.details?.dropped) {
+            hist.splice(idx, 1);
+            ctx.dirty = true;
+          }
+          throw e;
+        }
         hist.splice(idx, 1);
         ctx.dirty = true;
         done.push({ op: op.op, label: op.label, message });

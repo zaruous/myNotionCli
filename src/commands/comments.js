@@ -1,5 +1,5 @@
 // 댓글 명령: 목록·달기·답글·해결·고치기·지우기. 명령 이름은 서버 MCP 도구 이름, 옵션은 서버 필드 > MCP 매개변수 (_ → -)
-import { conflict, EXIT, usage } from '../core/errors.js';
+import { CliError, conflict, EXIT, usage } from '../core/errors.js';
 import { plain } from '../core/richtext.js';
 import { boolOpt, checkOld, missingOld, needId, needNew, needOpt, oldNew, pageOf, record } from './common.js';
 
@@ -23,12 +23,13 @@ const summarize = (d) => ({
 const WHERE = { 'discussion-id': { type: 'string' }, 'page-id': { type: 'string' } };
 const WHERE_NOTE = '이전 값을 비교하지 않는 서버(v0.1.92까지)에서는 CLI가 지금 글을 읽어 비교하므로, 댓글이 현재 페이지(use_page)에 없으면 --discussion-id나 --page-id로 있는 곳을 알려 줘야 한다 (둘 다 list_comments에서 확인)';
 
-/** 댓글 하나의 지금 글. 찾을 곳을 모르거나 그곳에 없으면 null */
+/** 댓글 하나의 지금 글. 찾을 곳을 모르면 null, 알려 준 곳(토론·페이지)에 없으면 not_found */
 async function readComment(ctx, opts, id) {
   let list = [];
   if (opts['discussion-id'] !== undefined) list = [await ctx.client.get(`/api/discussions/${needId(opts['discussion-id'], 'discussion_id')}`)];
   else if (opts['page-id'] !== undefined || ctx.session.data.currentPage) list = await ctx.client.get(`/api/pages/${pageOf(ctx, opts['page-id'])}/discussions`);
   const c = list.flatMap((d) => d.comments || []).find((x) => x.id === id.toLowerCase());
+  if (!c && (opts['discussion-id'] !== undefined || opts['page-id'] !== undefined)) throw new CliError('not_found', `댓글이 없습니다 (지워졌거나 다른 곳에 있음): ${id}`, { exit: EXIT.NOT_FOUND, hint: 'list_comments로 댓글 ID와 토론을 확인하세요' });
   return c ? plain(c.text) : null;
 }
 
@@ -40,7 +41,7 @@ async function guardComment(ctx, tool, opts, id) {
   const old = opts['old-value'];
   if (old === undefined) {
     let current = null;
-    try { current = await readComment(ctx, opts, id); } catch (e) { if (e.exit === EXIT.NETWORK || e.exit === EXIT.USAGE) throw e; }
+    try { current = await readComment(ctx, opts, id); } catch (e) { if (e.exit !== EXIT.AUTH) throw e; }
     throw current === null ? missingOld(undefined, 'list_comments로 지금 글을') : missingOld({ current });
   }
   if (await ctx.client.toolTakes(tool, 'oldValue')) return true;
@@ -62,12 +63,25 @@ export async function setResolved(ctx, id, old, resolved) {
   return ctx.client.patch(`/api/discussions/${id}`, { resolved, base_resolved: old });
 }
 
-/** 토론을 만든 댓글 그대로일 때만 지운다 (add_comment 되돌리기): 그사이 달린 답글이나 고친 글을 함께 지우지 않는다 */
-export async function deleteOwnDiscussion(ctx, id, text) {
-  const d = await ctx.client.get(`/api/discussions/${id}`);
-  const comments = (d.comments || []).map((c) => plain(c.text));
-  if (comments.length !== 1 || (text !== undefined && comments[0] !== text)) throw conflict('그사이 토론에 답글이 달리거나 글이 바뀌어 지우지 않았습니다', { latest_discussion: summarize(d) }, '토론을 확인하고, 그래도 지우려면 delete_discussion을 쓰세요');
-  await ctx.client.del(`/api/discussions/${id}`);
+const textsOf = (d) => (d.comments || []).map((c) => plain(c.text));
+
+/**
+ * 토론 전체를 지금 댓글 글(순서대로)이 old와 모두 같을 때만 지운다 (delete_discussion과 add_comment 되돌리기):
+ * 그사이 달린 답글이나 고친 글을 함께 지우지 않는다. base_texts는 새 서버가 비교하고, 모르는 서버는 무시한다
+ */
+export async function deleteDiscussion(ctx, id, old) {
+  const read = async () => textsOf(await ctx.client.get(`/api/discussions/${id}`));
+  const current = await read();
+  if (old === undefined) throw missingOld({ current });
+  const changed = (now) => conflict('토론의 지금 댓글이 이전 값과 달라 지우지 않았습니다 (개수·순서·글이 모두 같아야 함)', { current: now }, '다른 사람이 쓴 글이 있을 수 있으니 지금 댓글(error.current)을 읽고 다시 판단하세요. 그래도 지워야 하면 그 배열을 --old-value로 delete_discussion에 보내세요');
+  if (JSON.stringify(old) !== JSON.stringify(current)) throw changed(current);
+  try {
+    await ctx.client.del(`/api/discussions/${id}`, { base_texts: old });
+  } catch (e) {
+    if (e.exit !== EXIT.CONFLICT) throw e;
+    const now = e.details?.current;
+    throw changed(Array.isArray(now) && now.every((x) => typeof x === 'string') ? now : await read());
+  }
 }
 
 export default [
@@ -178,11 +192,18 @@ export default [
   {
     path: ['delete_discussion'],
     args: [{ name: 'discussion_id' }],
-    usage: 'delete_discussion <discussion_id>',
-    summary: '(CLI 전용) 토론 전체 지우기 (되돌릴 수 없다)',
-    run: async (ctx, { args }) => {
+    options: { 'old-value': { type: 'string', required: true } },
+    usage: 'delete_discussion <discussion_id> --old-value <지금 댓글 글의 JSON 배열>',
+    summary: '(CLI 전용) 토론 전체 지우기 (되돌릴 수 없다). 지금 댓글이 --old-value와 모두 같을 때만',
+    note: '--old-value는 그 토론의 댓글 글을 모두 순서대로 담은 JSON 배열: list_comments --json에서 그 토론의 comments[].text. 예: --old-value \'["첫 댓글","답글"]\'',
+    run: async (ctx, { args, opts }) => {
       const id = needId(args.discussion_id, 'discussion_id');
-      await ctx.client.del(`/api/discussions/${id}`);
+      let old;
+      if (opts['old-value'] !== undefined) {
+        try { old = JSON.parse(opts['old-value']); } catch { /* 아래에서 알린다 */ }
+        if (!Array.isArray(old) || !old.every((x) => typeof x === 'string')) throw usage('--old-value는 댓글 글을 순서대로 담은 JSON 배열입니다', '예: --old-value \'["첫 댓글","답글"]\' (list_comments --json의 comments[].text)');
+      }
+      await deleteDiscussion(ctx, id, old);
       ctx.out.ok({ id, deleted: true }, () => '토론을 지웠습니다');
     },
   },

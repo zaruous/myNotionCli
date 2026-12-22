@@ -66,5 +66,8 @@ export function fromHttp(status, body) {
     else if (body.current !== undefined) details = { current: body.current };
     else if (body.github_body !== undefined) details = { current: body.github_body };
   }
-  return new CliError(code, detail ? `${message}: ${detail}` : message, { status, exit, hint, details });
+  const err = new CliError(code, detail ? `${message}: ${detail}` : message, { status, exit, hint, details });
+  // 고친 명령이 견준 값(글·종류·속성…)을 골라 details.current로 채운다 (common.js patchBlock). 출력에는 나가지 않는다
+  if (status === 409 && body?.block) err.block = body.block;
+  return err;
 }

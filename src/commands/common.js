@@ -79,6 +79,16 @@ export async function readMarkdown(opts) {
 /** 블록(또는 페이지) 하나와 그 하위: GET /api/pages/:id 는 블록 ID도 받는다 (page = 그 블록) */
 export const readNode = (ctx, id) => ctx.client.get(`/api/pages/${id}?blocks=false`);
 
+/** 블록을 고친다. 저장할 때 서버가 409로 막으면 지금 블록에서 비교한 값(currentOf)을 골라 error.current로 알려 준다 */
+export async function patchBlock(ctx, id, body, currentOf) {
+  try {
+    return await ctx.client.patch(`/api/blocks/${id}`, body);
+  } catch (e) {
+    if (e.block) e.details = { current: currentOf(e.block), ...e.details };
+    throw e;
+  }
+}
+
 /** 되돌리기 기록 */
 export function record(ctx, op) {
   ctx.session.record(ctx.server, op);

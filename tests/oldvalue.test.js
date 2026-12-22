@@ -7,10 +7,11 @@ import path from 'node:path';
 import { EXIT } from '../src/core/errors.js';
 import { plain } from '../src/core/richtext.js';
 import { onlyReplaced } from '../src/commands/blocks.js';
-import { currentValue, sameValue } from '../src/commands/databases.js';
+import { currentValue, encodeValue, sameValue } from '../src/commands/databases.js';
 import { COMMANDS, run } from '../src/cli.js';
 
 const id = (n) => `${String(n).repeat(8)}-2222-4333-8444-555555555555`;
+const J = JSON.stringify;
 const [TEXT, TODO, ROW, CELLS, DISC, COMMENT, PAGE] = [1, 2, 3, 4, 5, 6, 7].map(id);
 const EDITORS = ['replace_in_block', 'update_block_text', 'set_block_type', 'check_block', 'update_database_row', 'resolve_comment', 'edit_comment', 'delete_comment'];
 const SCHEMA = {
@@ -19,7 +20,12 @@ const SCHEMA = {
   m: { name: '태그', type: 'multi_select', options: [{ id: 'a', value: '가' }, { id: 'b', value: '나' }] },
   c: { name: '확인', type: 'checkbox' },
   n: { name: '수', type: 'number' },
+  t: { name: '메모', type: 'text' },
+  f: { name: '파일', type: 'file' },
+  d: { name: '마감', type: 'date' },
+  x: { name: '만든 시각', type: 'created_time' },
 };
+const LINKED = [['a.pdf', [['a', '/files/a.pdf']]]];
 const sink = () => { const s = { text: '', write(x) { s.text += x; return true; } }; return s; };
 
 /**
@@ -32,7 +38,7 @@ function setup({ modern = false } = {}) {
   const blocks = {
     [TEXT]: { id: TEXT, type: 'text', parent_id: PAGE, properties: { title: [['지금 '], ['굵은', [['b']]], [' 글']] } },
     [TODO]: { id: TODO, type: 'to_do', parent_id: PAGE, properties: { title: [['할 일']] } },
-    [ROW]: { id: ROW, type: 'page', properties: { title: [['행 제목']], s: [['o1']], m: [['a,b']], n: [['3']] } },
+    [ROW]: { id: ROW, type: 'page', properties: { title: [['행 제목']], s: [['o1']], m: [['a,b']], n: [['3']], t: [['굵은', [['b']]], [' 글']], f: LINKED } },
     [CELLS]: { id: CELLS, type: 'table_row', properties: { c1: [['사과']], c2: [['10']] } },
   };
   const disc = { id: DISC, block_id: PAGE, resolved: false, comments: [{ id: COMMENT, text: [['첫 댓글']] }] };
@@ -68,10 +74,12 @@ function setup({ modern = false } = {}) {
     }
     if (name === 'delete_comment') {
       const c = disc.comments.find((x) => x.id === a.comment_id);
+      if (!c) return text(`404 record not found: ${a.comment_id}`, true);
       if (modern && plain(c.text) !== a.oldValue) return text(`oldValue가 지금 값과 달라 바꾸지 않았습니다. 지금 값: ${JSON.stringify(plain(c.text))}`, true);
       disc.comments = disc.comments.filter((x) => x !== c);
       return text({ discussion: disc.comments.length ? disc : null });
     }
+    if (name === 'batch_edit' && st.batchError) return text(st.batchError, true);
     if (name === 'batch_edit') return text({ applied: a.edits.length, results: a.edits.map((e, index) => ({ index, op: e.op, ok: true })) });
     return text('unknown tool', true);
   };
@@ -81,7 +89,7 @@ function setup({ modern = false } = {}) {
     const key = p.split('/')[3];
     if (init.method === 'GET') {
       if (p === '/api/blocks') return Response.json({ blocks: new URL(url).searchParams.get('ids').split(',').map((x) => blocks[x]).filter(Boolean) });
-      if (p === `/api/discussions/${DISC}`) return Response.json(disc);
+      if (p === `/api/discussions/${DISC}`) return disc.comments.length ? Response.json(disc) : Response.json({ error: 'record not found' }, { status: 404 });
       if (p.endsWith('/discussions')) return Response.json(key === PAGE ? [disc] : []);
       if (blocks[key]) return Response.json({ page: blocks[key], ...(key === ROW ? { collection: { format: { collection_schema: SCHEMA } } } : {}), descendants: [] });
       return Response.json({ error: 'not found' }, { status: 404 });
@@ -96,7 +104,11 @@ function setup({ modern = false } = {}) {
     if (p.startsWith('/api/blocks/')) return patchBlock(blocks[key], body);
     const c = disc.comments.find((x) => x.id === key);
     if (init.method === 'DELETE') {
-      if (p.startsWith('/api/discussions/')) disc.comments = [];
+      if (p.startsWith('/api/discussions/')) {
+        const now = disc.comments.map((x) => plain(x.text));
+        if (modern && body?.base_texts && J(body.base_texts) !== J(now)) return stale(now);
+        disc.comments = [];
+      }
       disc.comments = disc.comments.filter((x) => x !== c);
       return Response.json({ discussion: disc.comments.length ? disc : null });
     }
@@ -110,6 +122,7 @@ function setup({ modern = false } = {}) {
       disc.comments.push(n);
       return Response.json(disc);
     }
+    if (!disc.comments.length) return Response.json({ error: 'record not found' }, { status: 404 });
     if (modern && body.base_resolved !== undefined && body.base_resolved !== disc.resolved) return stale(disc.resolved);
     disc.resolved = body.resolved;
     return Response.json(disc);
@@ -133,7 +146,6 @@ const both = (name, fn) => {
 };
 
 // 명령마다: 이전 값 없음 → 종료 2, 다름 → 종료 5, 맞음 → 저장. old: 맞는 이전 값, alias: 예전 이름으로 준 같은 요청
-const J = JSON.stringify;
 const CASES = [
   { cmd: ['update_block_text', TEXT], old: '지금 굵은 글', wrong: '예전 글', next: '새 글', current: '지금 굵은 글', alias: ['--expect', '지금 굵은 글', '--text', '새 글'], sent: { title: [['새 글']], base_title: [['지금 굵은 글']] } },
   { cmd: ['replace_in_block', TEXT], old: '굵은', wrong: '없는 글', next: '진한', current: '지금 굵은 글', alias: ['--before-text', '굵은', '--replace-text', '진한'], sent: { title: [['지금 '], ['진한', [['b']]], [' 글']], base_title: [['지금 '], ['굵은', [['b']]], [' 글']] } },
@@ -144,6 +156,7 @@ const CASES = [
   { cmd: ['resolve_comment', DISC], old: 'false', wrong: 'true', next: 'true', current: false, alias: ['--old-value', 'false', '--resolved', 'true'], sent: { resolved: true, base_resolved: false } },
   { cmd: ['edit_comment', COMMENT, '--page-id', PAGE], old: '첫 댓글', wrong: '다른 글', next: '고친 댓글', current: '첫 댓글', alias: ['--old-value', '첫 댓글', '--text', '고친 댓글'], sent: { text: '고친 댓글', base_text: '첫 댓글' } },
   { cmd: ['delete_comment', COMMENT, '--discussion-id', DISC], old: '첫 댓글', wrong: '다른 글', current: '첫 댓글' },
+  { cmd: ['delete_discussion', DISC], old: J(['첫 댓글']), wrong: J(['첫 댓글', '답글']), current: ['첫 댓글'], sent: { base_texts: ['첫 댓글'] } },
 ];
 for (const c of CASES) {
   const next = c.next === undefined ? [] : ['--new-value', c.next];
@@ -186,13 +199,15 @@ test('새 서버: CLI가 읽은 뒤 쓰기 직전에 바뀌어도 409로 멈춘�
     resolve_comment: (s) => { s.disc.resolved = true; },
     edit_comment: (s) => { s.disc.comments[0].text = [['사용자가 고침']]; },
     delete_comment: (s) => { s.disc.comments[0].text = [['사용자가 고침']]; },
+    delete_discussion: (s) => { s.disc.comments.push({ id: id(9), text: [['사용자의 답글']] }); },
   };
+  const late = { set_block_type: 'quote', check_block: true, update_block_text: '사용자가 고침', replace_in_block: '사용자가 고침', update_database_row: { 상태: '완료' }, resolve_comment: true, edit_comment: '사용자가 고침', delete_comment: '사용자가 고침', delete_discussion: ['첫 댓글', '사용자의 답글'] };
   for (const c of CASES.filter((x) => x.cmd[1] !== CELLS)) {
     const s = setup({ modern: true });
     s.beforeWrite = () => change[c.cmd[0]](s);
     const r = await s.cli(...c.cmd, '--old-value', c.old, ...(c.next === undefined ? [] : ['--new-value', c.next]));
     assert.equal(r.code, EXIT.CONFLICT, `${c.cmd[0]} ${J(r)}`);
-    assert.ok(r.error.latest || r.error.current !== undefined, c.cmd[0]);
+    assert.deepEqual(r.error.current, late[c.cmd[0]], `${c.cmd[0]}: 저장할 때의 409에도 지금 값`);
     assert.ok(!fs.existsSync(s.env.MYN_SESSION), '실패한 작업은 기록하지 않는다');
     fs.rmSync(s.dir, { recursive: true, force: true });
   }
@@ -226,6 +241,7 @@ both('--markdown·--replace-markdown: 새 이름과 예전 이름을 함께 보�
   s.beforeWrite = () => { s.blocks[TEXT].properties.title = [['사용자가 고침']]; };
   const late = await s.cli('update_block_text', TEXT, '--old-value', '지금 굵은 글', '--new-value', 'x', '--markdown', 'true');
   assert.deepEqual([late.code, late.error.latest.text], [EXIT.CONFLICT, '사용자가 고침']);
+  assert.equal(late.error.current, '사용자가 고침');
 });
 
 test('replace_in_block --replace-markdown: 그사이 다른 곳이 바뀌었으면 되돌리기 기록을 남기지 않는다', async () => {
@@ -279,10 +295,12 @@ test('update_database_row: 바꾸는 속성마다 이전 값, 읽은 값을 그�
   const { s: sel, m, c, n } = SCHEMA;
   for (const [p, raw, yes, no] of [
     [sel, [['o1']], ['진행', 'o1'], ['완료', null, '']], [sel, null, [null, ''], ['진행']],
-    [m, [['a,b']], ['가, 나', ['가', '나'], 'a,b'], ['가', ['나', '가'], null]], [m, null, [null, '', []], ['가']],
+    [m, [['a,b']], ['가, 나', ['가', '나'], 'a,b', ['나', '가'], '나,가'], ['가', ['가', '가'], ['가', '나', '나'], [{ a: 1 }], null]], [m, null, [null, '', []], ['가']],
     [c, [['Yes']], [true, '☑', 'true'], [false, null, '글쎄']], [c, null, [false, null, ''], [true, '글쎄']],
     [n, [['3']], [3, '3', '3.0'], [4, null, '']], [n, null, [null, ''], [0]],
-    [{ type: 'text' }, [['글']], ['글'], ['글 2', { a: 1 }]],
+    [{ type: 'relation' }, [[`${TEXT},${TODO}`]], [[TODO, TEXT], `${TODO}, ${TEXT}`], [[TEXT], [TEXT, TEXT]]],
+    [SCHEMA.d, [['어제쯤']], ['어제쯤'], ['2026-01-01']], [n, [['NaN']], ['NaN'], [0, '0x0']],
+    [{ type: 'text' }, [['글']], ['글'], ['글 2', ['글'], { a: 1 }]],
   ]) {
     for (const v of [...yes, currentValue(p, raw)]) assert.ok(sameValue(p, raw, v), `${p.type} ${J(raw)} = ${J(v)}`);
     for (const v of no) assert.ok(!sameValue(p, raw, v), `${p.type} ${J(raw)} ≠ ${J(v)}`);
@@ -383,12 +401,141 @@ test('session_undo: 0.2.x 기록도 되돌리고, 확인할 수 없는 답글은
   s.blocks[TODO].properties.checked = [['Yes']];
   s.disc.resolved = true;
   const server = 'http://fake';
-  const history = [{ op: 'comment_reply', id: COMMENT, server }, { op: 'resolve', id: DISC, before: false, server }, { op: 'check', id: TODO, before: false, server }];
+  const history = [{ op: 'set_type', id: TEXT, before: 'quote', after: 'text', server }, { op: 'comment_add', id: DISC, server }, { op: 'comment_reply', id: COMMENT, server }, { op: 'resolve', id: DISC, before: false, server }, { op: 'check', id: TODO, before: false, server }];
   fs.writeFileSync(s.env.MYN_SESSION, J({ history }));
   assert.equal((await s.cli('session_undo', '--steps', '2')).code, EXIT.OK);
   assert.deepEqual([plain(s.blocks[TODO].properties.checked), s.disc.resolved], ['', false]);
   const r = await s.cli('session_undo');
   assert.equal(r.code, EXIT.CONFLICT);
   assert.match(r.error.hint, /delete_comment/);
+  // 확인할 수 없는 기록은 빼서 앞 작업을 되돌릴 수 있다
+  assert.match((await s.cli('session_undo')).error.hint, /delete_discussion/);
+  assert.equal(s.disc.comments.length, 1);
+  assert.equal((await s.cli('session_undo')).code, EXIT.OK);
+  assert.equal(s.blocks[TEXT].type, 'quote');
   fs.rmSync(s.dir, { recursive: true, force: true });
+});
+
+both('update_database_row: 같은 값은 다시 쓰지 않아 서식·파일 링크가 남는다', async (s) => {
+  const props = s.blocks[ROW].properties;
+  const all = { 이름: '행 제목', 상태: '진행', 태그: ['가', '나'], 확인: false, 수: 3, 메모: '굵은 글', 파일: 'a.pdf', 마감: null, '만든 시각': null };
+  const go = (next, old = all) => s.cli('update_database_row', ROW, '--old-value', J(old), '--new-value', J(next));
+  const same = await go(all);
+  assert.deepEqual([same.code, same.data.changed, s.writes.length], [EXIT.OK, 0, 0], '모두 같으면 쓰지 않는다');
+  assert.equal(fs.existsSync(s.env.MYN_SESSION), false, '되돌릴 것도 없다');
+  const one = await go({ ...all, 상태: '완료' });
+  assert.equal(one.data.changed, 1);
+  assert.deepEqual([s.writes[0].body.properties, 'title' in s.writes[0].body], [{ s: [['o2']] }, false]);
+  assert.deepEqual(s.writes[0].body.base_properties.f, LINKED, '기준 값으로는 보낸다');
+  assert.deepEqual([props.t, props.f], [[['굵은', [['b']]], [' 글']], LINKED]);
+  await s.cli('session_undo');
+  assert.equal(plain(props.s), 'o1');
+  // 자동 값·파일은 바꿀 수 없고, 파일은 비울 수만 있다
+  s.writes.length = 0;
+  assert.equal((await go({ '만든 시각': '2026-01-01' })).code, EXIT.USAGE);
+  assert.match((await go({ 파일: 'b.pdf' })).error.message, /링크/);
+  assert.equal(s.writes.length, 0);
+  assert.equal((await go({ 파일: null })).code, EXIT.OK);
+  assert.equal(props.f, null);
+  await s.cli('session_undo');
+  assert.deepEqual(props.f, LINKED, '되돌리면 링크도 돌아온다');
+  // 다중 선택: 이전 값은 순서와 상관없이 맞고, 새 값의 순서만 달라도 바꾸는 것이다
+  s.writes.length = 0;
+  assert.equal((await go({ 태그: ['나', '가'] }, { 태그: '나,가' })).data.changed, 1);
+  assert.deepEqual(s.writes[0].body.properties, { m: [['b,a']] });
+});
+
+test('새 값의 모양: 숫자·날짜·객체를 서버와 같은 규칙으로 검사한다', () => {
+  const ok = (p, v, stored) => assert.deepEqual(encodeValue(p, v), stored === null ? null : [[stored]], `${p.type} ${J(v)}`);
+  const no = (p, v) => assert.throws(() => encodeValue(p, v), { exit: EXIT.USAGE }, `${p.type} ${J(v)}`);
+  const { n, d, m, t, c } = SCHEMA;
+  for (const [v, x] of [[3, '3'], ['3.0', '3.0'], [' -1.5e3 ', '-1.5e3'], [null, null], ['', null]]) ok(n, v, x);
+  for (const v of ['abc', 'NaN', 'Infinity', '1e999', '0x10', '1,000', true, { a: 1 }, [1]]) no(n, v);
+  for (const v of ['2026-12-22', '2026-12-22T10:00', '2026-12-22 23:59', '2028-02-29']) ok(d, v, v);
+  for (const v of ['어제쯤', '2026-2-3', '2026-02-30', '2026-13-01', '2026-12-22T24:00', '2026-12-22T10:00:00', '2026-12-22  10:00']) no(d, v);
+  ok(t, ' 글 ', ' 글 ');
+  for (const v of [{ a: 1 }, ['글']]) no(t, v);
+  ok(m, ['나', '가'], 'b,a');
+  for (const v of [[{ a: 1 }], [null], ['없음']]) no(m, v);
+  ok(c, false, null);
+  no({ name: '관계', type: 'relation' }, ['행 이름']);
+});
+
+both('batch_edit: 서버가 이전 값 불일치로 거절하면 종료 5와 항목별 지금 값, 다른 검증 오류는 9', async (s, modern) => {
+  const block = (o) => J({ id: TEXT, type: 'text', parent_id: PAGE, text: '사용자가: 고침', ...o });
+  const missing = `${modern ? 'oldValue' : 'before_text'}를 찾지 못했습니다. 지금 블록: ${block()}`;
+  const differs = modern ? `oldValue가 지금 값과 달라 바꾸지 않았습니다. 지금 블록: ${block()}` : `expect와 지금 글이 다릅니다. 지금 블록: ${block()}`;
+  const late = modern ? `지금 값이 oldValue와 달라(그사이 다른 편집이 있었을 수 있습니다) 바꾸지 않았습니다. 지금 블록을 보고 다시 판단하세요: ${block({ type: 'to_do', checked: true })}` : `읽은 뒤에 다른 사람이 이 블록을 고쳐서 바꾸지 않았습니다. 최신 블록을 보고 다시 시도하세요: ${block()}`;
+  const many = `${modern ? 'oldValue' : 'before_text'}가 2번 나옵니다. 앞뒤 글을 더 넣어 한 곳만 가리키게 하세요. 지금 블록: ${block()}`;
+  const send = async (...errors) => {
+    s.batchError = { applied: 0, message: '검증에 실패해 아무것도 바꾸지 않았습니다', results: errors.map(([op, error], index) => ({ index, op, ok: !error, ...(error ? { error } : {}) })) };
+    return s.cli('batch_edit', '--edits', J([{ op: 'delete', block_id: TEXT }]));
+  };
+  const r = await send(['replace', missing], ['update_text', differs], ['delete']);
+  assert.deepEqual([r.code, r.error.code, r.error.results.map((x) => x.current)], [EXIT.CONFLICT, 'conflict', ['사용자가: 고침', '사용자가: 고침', undefined]]);
+  assert.match(r.error.hint, /error\.results\[\]\.current/);
+  const mixed = await send(['replace', missing], ['replace', many]);
+  assert.deepEqual([mixed.code, mixed.error.results[0].current], [EXIT.BAD_REQUEST, '사용자가: 고침'], '다른 검증 오류가 섞이면 9');
+  assert.equal((await send(['replace', many])).code, EXIT.BAD_REQUEST);
+  assert.equal((await send(['delete', `지워진 블록입니다: ${TEXT}`])).code, EXIT.BAD_REQUEST);
+  // 적용하다 막힌 경우: 뒤 항목의 "적용하지 않았습니다"는 까닭으로 세지 않는다
+  const raced = await send(['delete'], [modern ? 'check' : 'update_text', late], ['delete', '앞 항목이 실패해 적용하지 않았습니다']);
+  assert.deepEqual([raced.code, raced.error.results[1].current], [EXIT.CONFLICT, modern ? true : '사용자가: 고침']);
+});
+
+test('글이 없는 블록에는 글을 쓰지 않고, 종류는 글 블록끼리만 바꾼다', async () => {
+  const s = setup();
+  s.blocks[TEXT] = { id: TEXT, type: 'image', properties: { source: [['/uploads/a.png']], caption: [['설명']] } };
+  const tries = [
+    ['update_block_text', TEXT, '--old-value', '', '--new-value', 'x'], ['replace_in_block', TEXT, '--old-value', '설명', '--new-value', 'x'],
+    ['batch_edit', '--edits', J([{ op: 'update_text', block_id: TEXT, oldValue: '', newValue: 'x' }])],
+    ['set_block_type', TEXT, '--old-value', 'image', '--new-value', 'text'], ['set_block_type', TODO, '--old-value', 'to_do', '--new-value', 'image'],
+    ['set_block_type', ROW, '--old-value', 'page', '--new-value', 'text'], ['set_block_type', CELLS, '--old-value', 'table_row', '--new-value', 'text'],
+  ];
+  for (const argv of tries) assert.equal((await s.cli(...argv)).code, EXIT.USAGE, argv.join(' '));
+  assert.equal(s.writes.length, 0);
+  // 북마크는 제목 글이 있다. 비교하는 값은 list_blocks가 대신 보여 주는 주소가 아니라 제목이다
+  s.blocks[TEXT] = { id: TEXT, type: 'bookmark', properties: { link: [['https://example.com']] } };
+  const url = await s.cli('update_block_text', TEXT, '--old-value', 'https://example.com', '--new-value', '제목');
+  assert.deepEqual([url.code, url.error.current], [EXIT.CONFLICT, '']);
+  assert.equal((await s.cli('update_block_text', TEXT, '--old-value', '', '--new-value', '제목')).code, EXIT.OK);
+  assert.equal((await s.cli('set_block_type', TODO, '--old-value', 'to_do', '--new-value', 'header4')).data.type, 'header_4');
+  fs.rmSync(s.dir, { recursive: true, force: true });
+});
+
+both('session_undo: 이미 지워진 댓글·토론의 기록은 빼고 앞 작업을 되돌릴 수 있다', async (s) => {
+  const edit = async (...argv) => assert.equal((await s.cli(...argv)).code, EXIT.OK, argv.join(' '));
+  await edit('set_block_type', TEXT, '--old-value', 'text', '--new-value', 'quote');
+  await edit('resolve_comment', DISC, '--old-value', 'false', '--new-value', 'true');
+  await edit('reply_comment', DISC, '--text', '답글');
+  const reply = s.disc.comments[1].id;
+  await edit('delete_comment', reply, '--old-value', '답글', '--discussion-id', DISC);
+  const direct = await s.cli('delete_comment', reply, '--old-value', '답글', '--discussion-id', DISC);
+  assert.deepEqual([direct.code, direct.error.code], [EXIT.NOT_FOUND, 'not_found']);
+  const gone = await s.cli('session_undo');
+  assert.deepEqual([gone.code, gone.error.code], [EXIT.NOT_FOUND, 'not_found']);
+  assert.match(gone.error.message, /이미 지워진/);
+  await edit('delete_discussion', DISC, '--old-value', J(['첫 댓글']));
+  if (!(await s.cli('session_undo')).error) assert.fail('토론이 없다');
+  s.blocks[TEXT].type = 'quote';
+  await edit('session_undo');
+  assert.equal(s.blocks[TEXT].type, 'text');
+});
+
+both('delete_discussion·새 토론 되돌리기: 댓글이 모두 그대로일 때만 지운다', async (s) => {
+  const del = (old) => s.cli('delete_discussion', DISC, '--old-value', old);
+  s.disc.comments.push({ id: id(8), text: [['답글']] });
+  for (const bad of ['첫 댓글', '{}', '[1]']) assert.equal((await del(bad)).code, EXIT.USAGE, bad);
+  for (const wrong of [['첫 댓글'], ['답글', '첫 댓글'], ['첫 댓글', '답글 '], []]) {
+    const r = await del(J(wrong));
+    assert.deepEqual([r.code, r.error.current], [EXIT.CONFLICT, ['첫 댓글', '답글']], J(wrong));
+    assert.match(r.error.hint, /--old-value/);
+  }
+  assert.equal(s.writes.length, 0);
+  assert.equal((await del(J((await del('[]')).error.current))).code, EXIT.OK, '오류의 지금 값을 그대로 다시');
+  // 되돌리기도 저장 직전에 달린 답글을 새 서버가 막는다
+  await s.cli('add_comment', PAGE, '--text', '새 토론');
+  s.disc.comments[0].text = [['사용자가 고침']];
+  assert.equal((await s.cli('session_undo')).code, EXIT.CONFLICT);
+  assert.equal(s.disc.comments.length, 1);
 });

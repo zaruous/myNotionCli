@@ -192,7 +192,7 @@ mynotions --server http://127.0.0.1:18899 login   # 서버마다 따로 저장
 | 댓글 | `resolve_comment <discussion_id> --old-value <true\|false> --new-value <true\|false>` | `resolve_comment` | `comments_manage (v0.1.92까지의 서버는 comments_read도)` |
 | 댓글 | `edit_comment <comment_id> --old-value <지금 글 전체> --new-value <새 글> [--discussion-id <discussion_id> \| --page-id <page_id\|.>]` | `edit_comment` | `comments_manage (v0.1.92까지의 서버는 comments_read도)` |
 | 댓글 | `delete_comment <comment_id> --old-value <지금 글 전체> [--discussion-id <discussion_id> \| --page-id <page_id\|.>]` | `delete_comment` | `comments_manage (v0.1.92까지의 서버는 comments_read도)` |
-| 댓글 | `delete_discussion <discussion_id>` | CLI 전용 | `comments_manage` |
+| 댓글 | `delete_discussion <discussion_id> --old-value <지금 댓글 글의 JSON 배열>` | CLI 전용 | `comments_manage (v0.1.92까지의 서버는 comments_read도)` |
 | 휴지통·페이지 기록 | `list_trash [--limit 1-500] [--offset N]` | `list_trash` | `pages_read` |
 | 휴지통·페이지 기록 | `list_page_history [<page_id\|.>] [--limit 1-500] [--offset N]` | `list_page_history` | `pages_read` |
 | 휴지통·페이지 기록 | `preview_page_history [<page_id\|.>] --snapshot-id <기록 ID> [--max-chars 500-200000]` | `preview_page_history` | `pages_read` |
@@ -237,6 +237,7 @@ CLI는 빠진 이전 값을 방금 읽은 값으로 채우지 않습니다.
 | `resolve_comment` | `true`(해결)/`false` | `list_comments`의 `resolved` | `--resolved`(새 값) |
 | `edit_comment` | 댓글 글 전체 | `list_comments`의 `comments[].text` | `--text`(새 값) |
 | `delete_comment` | 이전 값만 (댓글 글 전체) | 위와 같음 | - |
+| `delete_discussion` | 이전 값만. 토론의 댓글 글을 모두 순서대로 담은 JSON 배열 | 위와 같음 (그 토론의 `comments[].text`) | - |
 | `batch_edit` | `replace`·`update_text`·`set_type`·`check` 항목마다 `oldValue`·`newValue` | 위와 같음 | `before_text`·`replace_text`, `expect`·`text`, `type`, `checked` |
 
 ```bash
@@ -249,10 +250,14 @@ mynotions batch_edit --edits '[{"op":"set_type","block_id":"<block_id>","oldValu
 - 이전 값이 없으면 종료 코드 2, 지금 값과 다르면 5로 끝나고 아무것도 바꾸지 않습니다. `--json`의 `error.current`가 지금 값이고, 그대로 `--old-value`에 넣을 수 있습니다 (`replace_in_block`은 블록 글 전체, `batch_edit`은 `error.results[].current`).
 - 기준 값은 서버에도 보냅니다. CLI가 읽고 쓰는 사이에 바뀌면 서버가 409로 거부합니다 (종료 코드 5). 서버 v0.1.92까지는 글과 행 값만 비교하므로, 종류·체크·해결 표시·댓글은 CLI가 보내기 직전에 읽어 비교합니다.
 - 서버 v0.1.92까지에서 `edit_comment`·`delete_comment`를 쓸 때, 댓글이 현재 페이지(`use_page`)에 없으면 `--discussion-id`나 `--page-id`로 있는 곳을 알려 줍니다.
+- `delete_discussion`은 댓글의 개수·순서·글이 모두 같을 때만 지웁니다. `mynotions list_comments --json`에서 그 토론의 `comments[].text`를 순서대로 배열에 담습니다: `mynotions delete_discussion <discussion_id> --old-value '["첫 댓글","답글"]'`. 다르면 `error.current`가 지금 배열입니다.
+- 블록 글은 서식을 뺀 **블록 자체의 글**(페이지·북마크는 제목)과 비교합니다. `list_blocks`가 글 대신 보여 주는 북마크 주소는 비교하는 값이 아닙니다 (제목이 없으면 이전 값은 `""`). 이미지·파일·구분선처럼 글이 없는 블록에는 글을 쓰지 않고, `set_block_type`은 글 블록끼리만 바꿉니다.
+- `update_database_row`는 지금 값과 같은 새 값을 다시 쓰지 않습니다 (서식과 파일 링크가 남고, `changed`는 실제로 바뀐 개수). 다중 선택·관계의 이전 값은 순서와 상관없이 비교합니다. 새 값은 순서만 달라도 바꿉니다. 파일 속성은 비우기(`null`)만 됩니다.
+- 새 값의 모양은 서버와 같습니다: 숫자는 유한한 십진수, 날짜는 `YYYY-MM-DD`나 `YYYY-MM-DDTHH:mm`, 관계는 행 ID.
 - 빈 글은 `--old-value ""`입니다. 값이 `-`로 시작하면 `--old-value="- 글"`처럼 `=`로 붙입니다.
 - **`--force`는 없앴습니다.** 주면 아무것도 바꾸지 않고 오류로 끝납니다. 지금 값을 확인하고 이전 값으로 보내세요.
 
-**0.2.x에서 바꿀 것:** `check_block <id>`·`resolve_comment <id>`는 두 값을 모두 주고, `set_block_type`·`update_database_row`·`edit_comment`·`delete_comment`·`update_block_text`에는 `--old-value`를 더합니다.
+**0.2.x에서 바꿀 것:** `check_block <id>`·`resolve_comment <id>`는 두 값을 모두 주고, `set_block_type`·`update_database_row`·`edit_comment`·`delete_comment`·`delete_discussion`·`update_block_text`에는 `--old-value`를 더합니다.
 
 ## 출력과 종료 코드
 

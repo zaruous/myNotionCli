@@ -480,11 +480,11 @@ test('MCP 도구 오류: {message, results} JSON 오류를 풀고, 404 글은 �
   const env = { MYN_SESSION: path.join(os.tmpdir(), 'myn-none.json'), MYN_CREDENTIALS: path.join(os.tmpdir(), 'myn-none-c.json') };
   const reply = (text) => async () => Response.json({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }], isError: true } });
   let out = sink();
-  const failed = JSON.stringify({ applied: 0, message: '검증에 실패해 아무것도 바꾸지 않았습니다', results: [{ index: 0, ok: false, op: 'replace', error: 'before_text를 찾지 못했습니다' }] });
+  const failed = JSON.stringify({ applied: 0, message: '검증에 실패해 아무것도 바꾸지 않았습니다', results: [{ index: 0, ok: false, op: 'replace', error: 'before_text가 2번 나옵니다. 앞뒤 글을 더 넣어 한 곳만 가리키게 하세요' }] });
   assert.equal(await run(['batch_edit', '--edits', '[{"op":"delete"}]', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl: reply(failed) }), EXIT.BAD_REQUEST);
   const e = JSON.parse(out.text).error;
   assert.equal(e.message, '검증에 실패해 아무것도 바꾸지 않았습니다');
-  assert.equal(e.results[0].error, 'before_text를 찾지 못했습니다');
+  assert.match(e.results[0].error, /2번 나옵니다/);
   out = sink();
   assert.equal(await run(['list_trash', '--json', '--server', 'http://fake'], { stdout: out, stderr: sink(), env, fetchImpl: reply('404 record not found: x') }), EXIT.NOT_FOUND);
   assert.equal(await run(['batch_edit', '--edits', 'not json', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl: reply('') }), EXIT.USAGE);
