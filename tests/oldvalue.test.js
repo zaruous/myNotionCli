@@ -94,6 +94,7 @@ function setup({ modern = false } = {}) {
       if (blocks[key]) return Response.json({ page: blocks[key], ...(key === ROW ? { collection: { format: { collection_schema: SCHEMA } } } : {}), descendants: [] });
       return Response.json({ error: 'not found' }, { status: 404 });
     }
+    if (p === '/mcp' && st.noMcp) return Response.json({ error: '계정 설정에서 허용하지 않은 API입니다.' }, { status: 403 });
     if (body?.method === 'tools/list') {
       const properties = modern ? { oldValue: {}, newValue: {} } : {};
       return Response.json({ jsonrpc: '2.0', id: 1, result: { tools: EDITORS.map((name) => ({ name, inputSchema: { properties } })) } });
@@ -109,6 +110,7 @@ function setup({ modern = false } = {}) {
         if (modern && body?.base_texts && J(body.base_texts) !== J(now)) return stale(now);
         disc.comments = [];
       }
+      if (modern && c && body?.base_text !== undefined && body.base_text !== plain(c.text)) return stale(plain(c.text));
       disc.comments = disc.comments.filter((x) => x !== c);
       return Response.json({ discussion: disc.comments.length ? disc : null });
     }
@@ -132,7 +134,7 @@ function setup({ modern = false } = {}) {
   st.fetchImpl = async (url, init) => {
     const p = new URL(url).pathname;
     if (!st.noRead) return full(url, init);
-    if (init.method === 'GET' && p.includes('/discussions')) return Response.json({ error: '이 토큰으로 사용할 수 없는 경로입니다' }, { status: 403 });
+    if (init.method === 'GET' && p.includes('/discussions')) return Response.json({ error: '계정 설정에서 허용하지 않은 API입니다.' }, { status: 403 });
     const res = await full(url, init);
     if (!modern || !/comment|discussion/.test(p + (init.body || '')) || p.startsWith('/api/blocks')) return res;
     const v = await res.json();
@@ -605,4 +607,34 @@ test('delete_discussion: 읽은 뒤 권한이 빠지고 글도 바뀌었으면 4
   const r = await s.cli('delete_discussion', DISC, '--old-value', J(['첫 댓글']));
   assert.deepEqual([r.code, r.error.current, s.disc.comments.length], [EXIT.CONFLICT, undefined, 1]);
   assert.match(r.error.hint, /comments_read/);
+});
+
+both('댓글 명령의 다른 403(허용 IP 등)은 comments_read 부족이라고 하지 않고 서버의 까닭을 그대로 보인다', async (s) => {
+  const full = s.fetchImpl;
+  let why;
+  s.fetchImpl = (url, init) => (init.method === 'GET' ? Response.json({ error: why }, { status: 403 }) : full(url, init));
+  for (why of ['허용 IP 목록에 없는 주소입니다.', '계정 설정에서 외부 접근(API·MCP)이 꺼져 있습니다.']) {
+    for (const cmd of [['delete_discussion', DISC, '--old-value', J(['첫 댓글'])], ['delete_comment', COMMENT, '--discussion-id', DISC], ['resolve_comment', DISC, '--new-value', 'true']]) {
+      const r = await s.cli(...cmd);
+      assert.deepEqual([r.code, r.error.code], [EXIT.AUTH, 'forbidden'], cmd[0]);
+      assert.ok(r.error.message.includes(why), r.error.message);
+      assert.doesNotMatch(J(r.error), /comments_read|읽기 권한/, cmd[0]);
+    }
+  }
+  assert.equal(s.writes.length, 0);
+});
+
+both('delete_comment: MCP 도구를 못 쓰면 REST로 지우고, 그때도 base_text를 보내 새 서버가 비교한다', async (s, modern) => {
+  s.noMcp = true;
+  const del = () => s.cli('delete_comment', COMMENT, '--old-value', '첫 댓글', '--discussion-id', DISC);
+  if (modern) {
+    s.beforeWrite = () => { s.disc.comments[0].text = [['사용자가 고침']]; };
+    const late = await del();
+    assert.deepEqual([late.code, late.error.current, s.disc.comments.length], [EXIT.CONFLICT, '사용자가 고침', 1]);
+    s.beforeWrite = null;
+    s.disc.comments[0].text = [['첫 댓글']];
+  }
+  assert.equal((await del()).code, EXIT.OK);
+  assert.deepEqual(s.writes.at(-1), { method: 'DELETE', path: `/api/comments/${COMMENT}`, body: { base_text: '첫 댓글' } });
+  assert.equal(s.disc.comments.length, 0);
 });

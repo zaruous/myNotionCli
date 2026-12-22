@@ -52,7 +52,7 @@ CLI가 부르는 서버 API와, 그 API의 동작 규칙을 정리했습니다. 
 | `reply_comment` | `POST /api/discussions/:id/comments` | |
 | `resolve_comment` | `PATCH /api/discussions/:id` | `{resolved, base_resolved}`. 서버가 비교하지 않으면 먼저 `GET /api/discussions/:id` |
 | `edit_comment` | `PATCH /api/comments/:id` | `{text, base_text}`. 서버가 비교하지 않으면 먼저 토론을 읽음 |
-| `delete_comment` | MCP `delete_comment` `{comment_id, oldValue}` | 서버 도구가 `oldValue`를 받지 않으면 토론을 읽어 비교한 뒤 `DELETE /api/comments/:id` |
+| `delete_comment` | MCP `delete_comment` `{comment_id, oldValue}` | 서버 도구가 `oldValue`를 받지 않으면 토론을 읽어 비교한 뒤 `DELETE /api/comments/:id` `{base_text}` (모르는 서버는 무시) |
 | `delete_discussion` | `DELETE /api/discussions/:id` | `{base_texts}`(댓글 글을 순서대로). 먼저 `GET /api/discussions/:id`로 비교. `base_texts`를 모르는 서버는 무시한다 |
 | `list_trash` | MCP `list_trash` | |
 | `list_page_history` | MCP `list_page_history` | |

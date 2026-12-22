@@ -23,12 +23,13 @@ const summarize = (d) => ({
   ...(d.comments_hidden ? { comments_hidden: true } : {}),
 });
 
-/** 고치기 전에 토론을 읽는다. 읽을 권한이 없으면(403) 무엇이 필요한지 알리고 멈춘다: 비교하지 않고 고치지 않는다 */
+/** 고치기 전에 토론을 읽는다. 읽을 권한이 없으면 무엇이 필요한지 알리고 멈춘다: 비교하지 않고 고치지 않는다. 다른 403(허용 IP, 외부 접근 꺼짐)은 서버가 준 까닭 그대로 */
 async function readThreads(ctx, path) {
   try {
     return await ctx.client.get(path);
   } catch (e) {
-    if (e.status !== 403) throw e;
+    // 토큰의 기능 묶음에 없는 경로일 때 서버가 주는 글 (auth/api_access.rs dispatch_token)
+    if (e.status !== 403 || !/허용하지 않은 API/.test(e.message)) throw e;
     throw new CliError('forbidden', '댓글 읽기 권한(comments_read)이 없어 지금 값을 확인하지 못했습니다. 바꾸지 않았습니다', { status: 403, exit: EXIT.AUTH, hint: NO_READ_HINT });
   }
 }
@@ -67,7 +68,8 @@ async function guardComment(ctx, tool, opts, id) {
 /** 댓글 하나를 지금 글이 old일 때만 지운다 (delete_comment와 답글 되돌리기) */
 export async function deleteComment(ctx, id, old, where = {}) {
   const enforced = await guardComment(ctx, 'delete_comment', { ...where, 'old-value': old }, id);
-  return enforced ? ctx.client.mcpJson('delete_comment', { comment_id: id, oldValue: old }) : ctx.client.del(`/api/comments/${id}`);
+  // MCP 도구를 못 쓰는 토큰이어도 새 서버면 base_text로 지울 때 한 번 더 비교한다 (v0.1.92까지는 무시)
+  return enforced ? ctx.client.mcpJson('delete_comment', { comment_id: id, oldValue: old }) : ctx.client.del(`/api/comments/${id}`, { base_text: old });
 }
 
 /** 토론의 해결 상태를 지금 상태가 old일 때만 바꾼다 (resolve_comment와 그 되돌리기) */

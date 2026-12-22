@@ -539,7 +539,7 @@ test('일반 명령은 새 버전을 확인하지 않는다 (네트워크 요청
 });
 
 test('E2E 외부 서버 확인: 평소 쓰는 서버는 거절, 이 PC가 아니면 CONFIRM이 정확히 같아야 한다', () => {
-  const go = (MYN_TEST_SERVER, env = {}, saved = []) => externalServer({ MYN_TEST_SERVER, ...env }, saved);
+  const go = (MYN_TEST_SERVER, env = {}, saved = []) => externalServer({ MYN_TEST_SERVER, ...env }, saved.map((address) => ({ address, from: '저장된 설정', fix: '로그아웃' })));
   const same = (...a) => assert.throws(() => go(...a), /평소 쓰는 서버/, a[0]);
   assert.equal(externalServer({}, []), '');
   // 평소 쓰는 서버: 포트·대소문자가 달라도, CONFIRM을 줘도 거절
@@ -555,6 +555,13 @@ test('E2E 외부 서버 확인: 평소 쓰는 서버는 거절, 이 PC가 아니
   assert.equal(go('http://test.example:9000', { MYN_TEST_SERVER_CONFIRM: 'test.example:9000' }, ['http://other.example']), 'http://test.example:9000');
   assert.throws(() => go('https://test.example', { MYN_TEST_SERVER_CONFIRM: 'test.example' }), /test\.example:443/);
   assert.throws(() => go('127.0.0.1:9000'), /http:\/\//);
+  // 이 PC라도 서버의 기본 포트면 한 번 더. 평소 쓰는 서버로 저장돼 있으면 CONFIRM을 줘도 거절
+  for (const h of ['127.0.0.1', 'localhost', '[::1]']) {
+    const [url, name] = [`http://${h}:18899`, `${h}:18899`];
+    assert.throws(() => go(url), (e) => e.message.includes(`MYN_TEST_SERVER_CONFIRM=${name}`) && /기본 포트/.test(e.message), h);
+    assert.equal(go(url, { MYN_TEST_SERVER_CONFIRM: name }), url);
+    same(url, { MYN_TEST_SERVER_CONFIRM: name }, ['http://localhost:18899']);
+  }
 });
 
 test('E2E 외부 서버 확인: 저장된 설정에서는 주소만 읽고, 깨진 파일이면 내용을 드러내지 않고 멈춘다', () => {
@@ -562,7 +569,17 @@ test('E2E 외부 서버 확인: 저장된 설정에서는 주소만 읽고, 깨�
   const file = path.join(dir, 'credentials.json');
   assert.deepEqual(savedServers(file), []);
   fs.writeFileSync(file, JSON.stringify({ default_server: 'http://a.example', servers: { 'http://b.example': { token: 'SECRET' } } }));
-  assert.deepEqual(savedServers(file), ['http://a.example', 'http://b.example']);
+  assert.deepEqual(savedServers(file).map((x) => x.address), ['http://a.example', 'http://b.example']);
+  // 거절할 때 어느 설정 때문인지와 해결 방법을 알리고, 토큰은 내보내지 않는다
+  const refused = (url, extra = {}) => {
+    try { externalServer({ MYN_TEST_SERVER: url, MYN_CREDENTIALS: file, ...extra }, savedServers(file)); } catch (e) { return e.message; }
+    return assert.fail(url);
+  };
+  assert.match(refused('http://a.example:9000'), /default_server[^]*플러그인 설정/);
+  assert.doesNotMatch(refused('http://a.example:9000'), /로그인 서버|MYN_SERVER/);
+  assert.match(refused('http://b.example:9000'), /로그인 서버[^]*터널[^]*logout --server/);
+  assert.match(refused('http://c.example', { MYN_SERVER: 'http://c.example' }), /환경 변수 MYN_SERVER/);
+  assert.ok(refused('http://b.example').includes(file) && !/SECRET/.test(refused('http://b.example')));
   fs.writeFileSync(file, 'SECRET');
   assert.throws(() => savedServers(file), (e) => !/SECRET/.test(e.message) && !e.cause);
   fs.rmSync(dir, { recursive: true, force: true });
