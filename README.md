@@ -248,7 +248,7 @@ mynotions batch_edit --edits '[{"op":"set_type","block_id":"<block_id>","oldValu
 ```
 
 - 이전 값이 없으면 종료 코드 2, 지금 값과 다르면 5로 끝나고 아무것도 바꾸지 않습니다. `--json`의 `error.current`가 지금 값이고, 그대로 `--old-value`에 넣을 수 있습니다 (`replace_in_block`은 블록 글 전체, `batch_edit`은 `error.results[].current`).
-- 기준 값은 서버에도 보냅니다. CLI가 읽고 쓰는 사이에 바뀌면 서버가 409로 거부합니다 (종료 코드 5). 서버 v0.1.92까지는 글과 행 값만 비교하므로, 종류·체크·해결 표시·댓글은 CLI가 보내기 직전에 읽어 비교합니다.
+- 기준 값은 서버에도 보냅니다. CLI가 읽고 쓰는 사이에 바뀌면 서버가 409로 거부합니다 (종료 코드 5). 서버 v0.1.92까지는 글과 행 값만 비교하므로, 종류·체크·해결 표시·댓글·토론 삭제는 CLI가 보내기 직전에 읽어 비교합니다. 이때는 비교와 저장·삭제 사이의 짧은 틈에 바뀐 것을 막지 못합니다 (토론 삭제라면 그 틈에 달린 답글도 함께 지워집니다).
 - 서버 v0.1.92까지에서 `edit_comment`·`delete_comment`를 쓸 때, 댓글이 현재 페이지(`use_page`)에 없으면 `--discussion-id`나 `--page-id`로 있는 곳을 알려 줍니다.
 - `delete_discussion`은 댓글의 개수·순서·글이 모두 같을 때만 지웁니다. `mynotions list_comments --json`에서 그 토론의 `comments[].text`를 순서대로 배열에 담습니다: `mynotions delete_discussion <discussion_id> --old-value '["첫 댓글","답글"]'`. 다르면 `error.current`가 지금 배열입니다.
 - 블록 글은 서식을 뺀 **블록 자체의 글**(페이지·북마크는 제목)과 비교합니다. `list_blocks`가 글 대신 보여 주는 북마크 주소는 비교하는 값이 아닙니다 (제목이 없으면 이전 값은 `""`). 이미지·파일·구분선처럼 글이 없는 블록에는 글을 쓰지 않고, `set_block_type`은 글 블록끼리만 바꿉니다.

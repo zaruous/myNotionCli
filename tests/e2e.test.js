@@ -1,5 +1,5 @@
 // E2E: 진짜 My Notions 서버(MYN_TEST_EXE, 또는 MYN_SERVER_REPO·옆 폴더 ../my_notions의 target/{release,debug}/my_notions)를 임시 DB·빈 포트로 띄우고 CLI를 프로세스로 실행한다.
-// 밖에서 띄운 시험 서버로 돌리려면 MYN_TEST_SERVER(주소)와 MYN_TEST_TOKEN(임시 토큰)을 준다. 그때는 서버를 띄우지 않고, 만든 페이지는 끝나면 휴지통으로 옮긴다.
+// 밖에서 띄운 시험 서버로 돌리려면 MYN_TEST_SERVER(주소)와 MYN_TEST_TOKEN(임시 토큰)을 준다 (이 PC가 아니면 MYN_TEST_SERVER_CONFIRM도, test-server.js). 그때는 서버를 띄우지 않고, 만든 페이지는 끝나면 휴지통으로 옮긴다.
 // 운영 서버는 절대 건드리지 않는다. 바이너리가 없으면 건너뛴다 (cargo build 먼저).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +9,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_SERVER } from '../src/core/client.js';
 import { maskToken } from '../src/core/credentials.js';
+import { externalServer } from './test-server.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = process.env.MYN_SERVER_REPO || path.resolve(here, '..', '..', 'my_notions');
@@ -24,9 +24,8 @@ const exe = process.env.MYN_TEST_EXE || ['release', 'debug']
 let server;
 let base;
 let tmp;
-const external = (process.env.MYN_TEST_SERVER || '').trim().replace(/\/+$/, '');
+const external = externalServer(); // 운영 서버로 보이면 여기서 멈춘다
 const token = external ? (process.env.MYN_TEST_TOKEN || '').trim() : '';
-if (external && new URL(external).host === new URL(DEFAULT_SERVER).host) throw new Error('MYN_TEST_SERVER가 운영 서버입니다. 시험 서버만 쓰세요');
 const skip = exe || external ? false : 'my_notions 바이너리가 없습니다 (cargo build)';
 const created = []; // 외부 서버에서 끝나고 치울 페이지
 

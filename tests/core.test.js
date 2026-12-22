@@ -13,6 +13,7 @@ import { encodeValue, decodeValue } from '../src/commands/databases.js';
 import { Output } from '../src/utils/output.js';
 import { Credentials, isTokenShape, maskToken } from '../src/core/credentials.js';
 import { bindArgs, findCommand, run, splitLine } from '../src/cli.js';
+import { externalServer, savedServers } from './test-server.js';
 
 const sink = () => { const s = { text: '', write(x) { s.text += x; return true; } }; return s; };
 const ID = '11111111-2222-4333-8444-555555555555';
@@ -535,4 +536,34 @@ test('일반 명령은 새 버전을 확인하지 않는다 (네트워크 요청
   const env = { MYN_SESSION: path.join(os.tmpdir(), 'myn-none.json'), MYN_CREDENTIALS: path.join(os.tmpdir(), 'myn-none-c.json') };
   await run(['search_pages', 'x', '--json', '--server', 'http://fake'], { stdout: sink(), stderr: sink(), env, fetchImpl });
   assert.ok(urls.every((u) => u.startsWith('http://fake/')), JSON.stringify(urls));
+});
+
+test('E2E 외부 서버 확인: 평소 쓰는 서버는 거절, 이 PC가 아니면 CONFIRM이 정확히 같아야 한다', () => {
+  const go = (MYN_TEST_SERVER, env = {}, saved = []) => externalServer({ MYN_TEST_SERVER, ...env }, saved);
+  const same = (...a) => assert.throws(() => go(...a), /평소 쓰는 서버/, a[0]);
+  assert.equal(externalServer({}, []), '');
+  // 평소 쓰는 서버: 포트·대소문자가 달라도, CONFIRM을 줘도 거절
+  const { host } = new URL(DEFAULT_SERVER);
+  for (const a of [DEFAULT_SERVER, `${DEFAULT_SERVER}/`, `http://${host.toUpperCase()}:9000`, `https://${host}.`]) same(a, { MYN_TEST_SERVER_CONFIRM: `${host}:443` });
+  same('http://notes.example:9000', { MYN_SERVER: 'http://notes.example:8080', MYN_TEST_SERVER_CONFIRM: 'notes.example:9000' });
+  same('http://notes.example:9000', { MYN_TEST_SERVER_CONFIRM: 'notes.example:9000' }, ['https://notes.example']);
+  // 이 PC: 이름이 달라도 같은 곳으로 보고 포트까지 비교
+  for (const a of ['http://127.0.0.1:8080', 'http://localhost:8080', 'http://[::1]:8080', 'http://0.0.0.0:8080']) same(a, {}, ['http://localhost:8080']);
+  assert.equal(go('http://127.0.0.1:9000/', {}, ['http://localhost:8080']), 'http://127.0.0.1:9000');
+  // 그 밖의 서버: <호스트:포트>를 한 번 더
+  for (const c of [undefined, '', '1', 'test.example', 'test.example:90', 'http://test.example:9000']) assert.throws(() => go('http://test.example:9000', { MYN_TEST_SERVER_CONFIRM: c }), /MYN_TEST_SERVER_CONFIRM=test\.example:9000/, String(c));
+  assert.equal(go('http://test.example:9000', { MYN_TEST_SERVER_CONFIRM: 'test.example:9000' }, ['http://other.example']), 'http://test.example:9000');
+  assert.throws(() => go('https://test.example', { MYN_TEST_SERVER_CONFIRM: 'test.example' }), /test\.example:443/);
+  assert.throws(() => go('127.0.0.1:9000'), /http:\/\//);
+});
+
+test('E2E 외부 서버 확인: 저장된 설정에서는 주소만 읽고, 깨진 파일이면 내용을 드러내지 않고 멈춘다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myn-guard-'));
+  const file = path.join(dir, 'credentials.json');
+  assert.deepEqual(savedServers(file), []);
+  fs.writeFileSync(file, JSON.stringify({ default_server: 'http://a.example', servers: { 'http://b.example': { token: 'SECRET' } } }));
+  assert.deepEqual(savedServers(file), ['http://a.example', 'http://b.example']);
+  fs.writeFileSync(file, 'SECRET');
+  assert.throws(() => savedServers(file), (e) => !/SECRET/.test(e.message) && !e.cause);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
